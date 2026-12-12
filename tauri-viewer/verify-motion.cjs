@@ -98,6 +98,7 @@ const server=createServer((req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1');
     const name=url.pathname==='/'?'/index.html':url.pathname;
+    if (!/^\/(index\.html|assets\/[\w.-]+)$/.test(name)) throw Error('invalid path');
     const src=readFileSync(path.join(dist,name));
     const type=({'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'})[path.extname(name)];
     if(type)res.setHeader('Content-Type',type);
@@ -106,7 +107,7 @@ const server=createServer((req,res)=>{
   }catch{res.writeHead(404);res.end()}
 });
 server.listen(0,'127.0.0.1',()=>{
-  const profile='D:/Codex made/chrono-work/refresh-split-profile-'+Date.now();
+  const profile=require('node:fs').mkdtempSync(path.resolve('../../Chrono-releases/edge-'));
   const proc=spawn(browser,['--headless','--disable-gpu','--no-first-run','--user-data-dir='+profile,'--virtual-time-budget=70000','--dump-dom','http://127.0.0.1:'+server.address().port],{windowsHide:true});
   let dom='';
   const life=setTimeout(()=>proc.kill(),30000);

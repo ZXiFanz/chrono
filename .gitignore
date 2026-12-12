@@ -39,3 +39,8 @@ chrono-viewer-glass2.exe
 _build_log.txt
 build_chrono_out.txt
 tauri-viewer/_build_last_output.txt
+
+tauri-viewer/src-tauri/gen/
+output/
+temp/
+
