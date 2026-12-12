@@ -1,8 +1,21 @@
+<div align="center">
+
 # Chrono · 屏幕时间
 
-Windows 屏幕使用时间统计。后台静默记录前台窗口，数据存本机 SQLite，Tauri 界面查看。
+Windows 屏幕使用时间统计。后台静默记录前台窗口，数据只存本机，不联网、无账号、无遥测。
 
-**不联网**：没有账号、没有上传、没有遥测。只用来看自己一天 / 一周 / 一月把时间花在哪。
+[![版本](https://img.shields.io/github/v/release/ZXiFanz/chrono?style=flat-square&label=%E7%89%88%E6%9C%AC&color=0f6cbd)](https://github.com/ZXiFanz/chrono/releases/latest)
+[![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%20%7C%2011%20x64-0f6cbd?style=flat-square)](https://github.com/ZXiFanz/chrono/releases/latest)
+[![许可](https://img.shields.io/github/license/ZXiFanz/chrono?style=flat-square&color=0f6cbd)](LICENSE)
+
+[![下载 Chrono-Setup.exe](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Chrono--Setup.exe-0f6cbd?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ZXiFanz/chrono/releases/latest)
+
+[问题反馈](https://github.com/ZXiFanz/chrono/issues) · [更新记录](CHANGELOG.md) · [从源码构建](#从源码构建)
+
+</div>
+
+只用来看自己一天 / 一周 / 一月把时间花在哪：前台应用累计时长、应用排行、历史趋势，游戏单独归类。
+
 
 ## 安装与更新
 
