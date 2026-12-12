@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 用邮件反馈
+    url: mailto:zhangxifan3@163.com
+    about: 没有 GitHub 账号、或者不方便公开细节的话，直接发邮件
+  - name: 下载最新版本
+    url: https://github.com/ZXiFanz/chrono/releases/latest
+    about: 遇到问题先确认你装的是最新版

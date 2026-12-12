@@ -1,0 +1,76 @@
+name: 问题反馈
+description: 报告 Bug、异常行为或数据不对
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索一下已有 issue，避免重复。
+
+        **安装时提示"未知发布者"不是 Bug**：安装包没有代码签名，点「更多信息」→「仍要运行」即可。
+
+  - type: input
+    id: version
+    attributes:
+      label: Chrono 版本
+      description: 设置 → 关于 → 版本；或者安装目录里 chrono-viewer.exe 的属性
+      placeholder: 0.1.4
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      description: 设置 → 系统 → 关于 → Windows 规格
+      placeholder: Windows 11 23H2 (22631.4460)
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题是什么
+      description: 实际发生了什么，越具体越好
+      placeholder: 打开界面后应用列表一直是空的，等了几分钟也没变化。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么复现
+      placeholder: |
+        1. 打开 Chrono
+        2. 切到「周」视图
+        3. 点右箭头翻页
+        4. 列表停在上一页
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望的结果
+      placeholder: 翻页后列表刷新成下一周的数据。
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图 / 录屏 / 日志
+      description: 图片直接拖进这个框。日志在安装目录的 `*.log` 里，提交前请把里面的窗口标题确认一下（旧日志可能带标题）。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已经搜索过现有 issue，没有重复
+          required: true
+        - label: 这不是"未知发布者"的安装提示（那个点「仍要运行」就行）
+          required: true

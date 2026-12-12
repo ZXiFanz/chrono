@@ -1,0 +1,43 @@
+name: 功能建议
+description: 想要的功能、改进想法
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Chrono 的定位是**本地、离线、只看自己数据**的屏幕时间统计工具。
+        会联网、需要账号、上传数据一类的建议大概率不会做，先说声抱歉。
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你想要什么
+      placeholder: 想按星期几看平均使用时长。
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: 它解决什么问题
+      description: 描述场景，比描述功能更有用
+      placeholder: 现在只知道每天用了多久，看不出一周里哪天最容易熬夜。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 你现在怎么绕过这个问题
+      placeholder: 自己每天截图对比。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已经搜索过现有 issue，没有重复
+          required: true
