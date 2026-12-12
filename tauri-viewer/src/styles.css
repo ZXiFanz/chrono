@@ -1,0 +1,2293 @@
+:root {
+  /* Modern Dark (Cinema) —— 深色主表面，默认主题：暗渐变 + 玻璃 + 靛蓝主强调 */
+  --page-bg: #060608;
+  --bg-grad-top: #0a0a0f;
+  --panel: rgba(255, 255, 255, 0.04);
+  --glass: rgba(255, 255, 255, 0.06);
+  --glass-strong: rgba(18, 18, 24, 0.82);
+  --border: rgba(255, 255, 255, 0.05);
+  /* 弹窗边框：一条 1px 亮线（深色背景看得见）+ 外面 1px 暗线（亮墙纸看得见）。
+     都是实线，不是往外糊的阴影/光晕。 */
+  --panel-edge: rgba(255, 255, 255, 0.22);
+  --panel-edge-out: rgba(0, 0, 0, 0.38);
+  --inner-hi: rgba(255, 255, 255, 0.04);
+  --ink: #ededef;
+  --ink-soft: #c6c8cf;
+  --muted: #8a8f98;
+  --faint: #575c66;
+  --accent: #5e6ad2;
+  --accent-hover: #7a85e0;
+  --accent-glow: rgba(94, 106, 210, 0.22);
+  --amber: #f59e0b;
+  --green: #34c759;
+  --orange: #f59e0b;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  --btn-bg: rgba(255, 255, 255, 0.06);
+  --btn-bg-hover: rgba(255, 255, 255, 0.12);
+  --pill-bg: rgba(255, 255, 255, 0.05);
+  --pill-bg-hover: rgba(255, 255, 255, 0.10);
+  --pill-border: rgba(255, 255, 255, 0.12);
+  --pill-on-bg: rgba(94, 106, 210, 0.16);
+  --pill-on-border: rgba(94, 106, 210, 0.5);
+  --pill-on-bg-hover: rgba(94, 106, 210, 0.26);
+  --seg-bg: rgba(255, 255, 255, 0.05);
+  --seg-indicator: rgba(94, 106, 210, 0.30);
+  --seg-shadow: none;
+  --divider: rgba(255, 255, 255, 0.08);
+  --divider-soft: rgba(255, 255, 255, 0.05);
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --footer-bg: rgba(255, 255, 255, 0.03);
+  --scroll-thumb: rgba(255, 255, 255, 0.18);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.30);
+  --chart-grid: rgba(255, 255, 255, 0.06);
+  --radius-card: 32px;
+  --radius-ctrl: 16px;
+}
+
+:root[data-theme="dark"] {
+  --page-bg: #060608;
+  --bg-grad-top: #0a0a0f;
+  --panel: rgba(58, 58, 60, 0.4);   /* 卡片底色：系统"透明效果关闭"时走这条 */
+  --glass: rgba(58, 58, 60, 0.4);   /* 卡片底色：0.4×(58,58,60) 叠在 #060608 上 ≈ #1b1b1c */
+  --glass-strong: rgba(18, 18, 24, 0.82);
+  --border: rgba(255, 255, 255, 0.05);
+  --inner-hi: rgba(255, 255, 255, 0.04);
+  --ink: #ededef;
+  --ink-soft: #c6c8cf;
+  --muted: #8a8f98;
+  --faint: #575c66;
+  --accent: #5e6ad2;
+  --accent-hover: #7a85e0;
+  --accent-glow: rgba(94, 106, 210, 0.22);
+  --amber: #f59e0b;
+  --green: #34c759;
+  --orange: #f59e0b;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  --btn-bg: rgba(255, 255, 255, 0.06);
+  --btn-bg-hover: rgba(255, 255, 255, 0.12);
+  --pill-bg: rgba(255, 255, 255, 0.05);
+  --pill-bg-hover: rgba(255, 255, 255, 0.10);
+  --pill-border: rgba(255, 255, 255, 0.12);
+  --pill-on-bg: rgba(94, 106, 210, 0.16);
+  --pill-on-border: rgba(94, 106, 210, 0.5);
+  --pill-on-bg-hover: rgba(94, 106, 210, 0.26);
+  --seg-bg: rgba(255, 255, 255, 0.05);
+  --seg-indicator: rgba(94, 106, 210, 0.30);
+  --seg-shadow: none;
+  --divider: rgba(255, 255, 255, 0.08);
+  --divider-soft: rgba(255, 255, 255, 0.05);
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --footer-bg: rgba(255, 255, 255, 0.03);
+  --scroll-thumb: rgba(255, 255, 255, 0.18);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.30);
+  --chart-grid: rgba(255, 255, 255, 0.06);
+  --radius-card: 32px;
+  --radius-ctrl: 16px;
+}
+
+:root[data-theme="light"] {
+  /* 浅色：玻璃 Cinema */
+  --page-bg: #eef0f4;
+  --bg-grad-top: #f7f8fa;
+  --panel: rgba(255, 255, 255, 0.62);
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-strong: rgba(255, 255, 255, 0.9);
+  --border: rgba(120, 130, 150, 0.32); /* 白玻璃上原来的纯白描边等于没有，按钮/胶囊会看不清 */
+  /* 弹窗边框（浅色主题）：亮墙纸上靠外面那条深一点的线撑住轮廓 */
+  --panel-edge: rgba(255, 255, 255, 0.72);
+  --panel-edge-out: rgba(55, 65, 85, 0.42);
+  --inner-hi: rgba(255, 255, 255, 0.5);
+  --ink: #1a1a1e;
+  --ink-soft: #2f2f36;
+  /* 白玻璃上原来的 #6f747e / #a2a7b0 太淡，"更新于""12 个应用""日均"这类小字看不清 */
+  --muted: #555a63;
+  --faint: #7c8189;
+  --accent: #5e6ad2;
+  --accent-hover: #4a55c0;
+  --accent-glow: rgba(94, 106, 210, 0.24);
+  --amber: #b8860b;
+  --green: #1f9d47;
+  --orange: #b8860b;
+  --shadow: 0 10px 30px rgba(80, 90, 120, 0.14);
+  --btn-bg: rgba(120, 130, 150, 0.14);
+  --btn-bg-hover: rgba(120, 130, 150, 0.24);
+  --pill-bg: rgba(120, 130, 150, 0.10);
+  --pill-bg-hover: rgba(120, 130, 150, 0.18);
+  --pill-border: rgba(120, 130, 150, 0.26);
+  --pill-on-bg: rgba(94, 106, 210, 0.12);
+  --pill-on-border: rgba(94, 106, 210, 0.4);
+  --pill-on-bg-hover: rgba(94, 106, 210, 0.18);
+  --seg-bg: rgba(120, 130, 150, 0.12);
+  --seg-indicator: rgba(255, 255, 255, 0.95);
+  --seg-shadow: 0 2px 8px rgba(70, 80, 110, 0.14);
+  --divider: rgba(120, 130, 150, 0.20);
+  --divider-soft: rgba(120, 130, 150, 0.14);
+  --row-hover: rgba(120, 130, 150, 0.10);
+  --footer-bg: rgba(120, 130, 150, 0.06);
+  --scroll-thumb: rgba(120, 130, 150, 0.4);
+  --scroll-thumb-hover: rgba(120, 130, 150, 0.62);
+  --chart-grid: rgba(120, 130, 150, 0.15);
+  --radius-card: 32px;
+  --radius-ctrl: 16px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  height: 100%;
+  background: var(--page-bg);
+}
+
+body {
+  height: 100%;
+  font-family: "Fira Sans", "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--bg-grad-top) 0%, var(--page-bg) 100%);
+  background-attachment: fixed;
+  overflow: hidden;
+  user-select: none;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+#app {
+  height: 100vh;
+  padding: 0 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 换日时一起翻的那三块（统计 / 图表 / 列表）。原来它们是 #app 的直接子元素，
+   现在多包一层，靠这一层做动画；flex 规则照原样继承，版面不变。 */
+#pages {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 翻页时「正在离开」的那一屏：克隆一份盖在原位，动画跑完就删 */
+.pages-ghost {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* 自绘无边框标题栏：横向铺满整窗，左侧品牌、中间拖拽区、右侧窗口控制。
+   毛玻璃处理：半透明 + 背景模糊 + 底部细线，与下方卡片呼应 */
+.titlebar {
+  height: 42px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin: 0 -24px;
+  padding: 0 12px 0 24px;
+  gap: 14px;
+  user-select: none;
+  background: var(--glass);
+  border-bottom: 1px solid var(--divider-soft);
+}
+
+.tb-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.tb-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.tb-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  opacity: 0.88;
+}
+
+.tb-space {
+  flex: 1;
+}
+
+.tb-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 三个窗口按钮：不再铺满整个标题栏高度。
+   窗口圆角是 36px，铺满时右上角那一块正好落在圆弧里 ——
+   悬停高光（尤其关闭的红色块）会顶出圆角，看着很别扭。
+   现在缩成 40x32 的圆角块、居中，并给标题栏右边留 12px，让它完全落在直线边上。 */
+.tb-btn {
+  width: 40px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.tb-btn:hover {
+  background: var(--row-hover);
+  color: var(--ink);
+}
+
+.tb-btn:active {
+  opacity: 0.8;
+}
+
+.tb-close:hover {
+  background: #e5484d;
+  color: #fff;
+}
+
+.tb-btn .ic-restore {
+  display: none;
+}
+
+.tb-btn.is-max .ic-max {
+  display: none;
+}
+
+.tb-btn.is-max .ic-restore {
+  display: block;
+}
+
+.glass {
+  position: relative;
+  background: var(--glass);
+  /* 不画线。1px 的任何一条边（border 也好、阴影环也好）描在圆弧上都会一格一格地跳，
+     放大就是锯齿。改成"内侧带模糊的微光 + 外面一圈很淡的柔光"，
+     边界由明暗过渡出来 —— 圆弧上不存在"一条线"，也就没有锯齿可言。 */
+  border: none;
+  border-radius: var(--radius-card);
+  box-shadow:
+    inset 0 3px 10px -6px var(--edge-top),   /* 顶部受光：软的，不是一条线 */
+    inset 0 0 22px var(--edge-glow),         /* 内侧一圈带模糊的微光 */
+    0 0 20px var(--edge-glow),               /* 外面一圈柔光，让边界变成渐变而不是一刀 */
+    var(--shadow);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+/* 提供纯色兜底：系统禁用半透明时关闭模糊。
+   例外：弹窗面板保留模糊 —— 要的是"弹窗压住的那一块糊"，别的区域一律不动。
+   （本机 HKCU\...\Themes\Personalize\EnableTransparency = 0，正是这条兜底
+     把 .glass 的模糊显式关成了 none，所以弹窗背后一直不糊。）*/
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass.hide-panel {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(10px) saturate(1.5);
+    backdrop-filter: blur(10px) saturate(1.5);
+  }
+}
+
+.header {
+  padding: 14px 20px 12px;
+  /* 点日期弹出的日历要盖住下面的卡片。.glass 带 backdrop-filter，本身就是层叠上下文，
+     不把 header 抬起来的话，后面 DOM 顺序更靠后的 .stats / .list-card 会画在弹层上面。 */
+  z-index: 30;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+/* 「更新于 hh:mm:ss」用等宽数字：不然数字宽度一变，右边那三个圆按钮每秒左右挪 1px */
+#update-label {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.title-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 顶栏那颗「记录状态」胶囊：
+   在跑 = 绿点 + 正在记录中（不可点）；没在跑/暂停 = 橙点 + 点这里开始（可点）。 */
+.rec-pill {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--btn-bg);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.rec-pill.show {
+  display: inline-flex;
+}
+
+.rec-pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: 0 0 auto;
+}
+
+.rec-pill.live .dot {
+  background: #5ac48a;
+  box-shadow: 0 0 0 3px rgba(90, 196, 138, 0.22);
+}
+
+.rec-pill.off {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.rec-pill.off .dot {
+  background: #e0a34a;
+  box-shadow: 0 0 0 3px rgba(224, 163, 74, 0.22);
+}
+
+.rec-pill.off:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctrl);
+  background: var(--btn-bg);
+  color: var(--ink-soft);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.16s ease, transform 0.08s ease, color 0.16s ease, border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.icon-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+/* 主题图标：浅色显示月亮(→切深色)，深色显示太阳(→切浅色)，纯 CSS 随 data-theme 切换 */
+.icon-btn .ic-sun {
+  display: none;
+}
+
+.icon-btn .ic-moon {
+  display: block;
+}
+
+:root[data-theme="dark"] .icon-btn .ic-moon {
+  display: none;
+}
+
+:root[data-theme="dark"] .icon-btn .ic-sun {
+  display: block;
+}
+
+.icon-btn:hover {
+  background: var(--btn-bg-hover);
+  color: var(--ink);
+  /* 一圈强调色只在鼠标悬浮时出现 */
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+/* 刷新间隔的样式见下方 .set-pills（原先的 .refresh-select 已弃用） */
+
+/* 「?」反馈按钮：悬浮出浮层，浮层 pointer-events:none（绝不挡鼠标），点按钮复制邮箱 */
+.fb-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.fb-btn {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fb-tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+  pointer-events: none;
+}
+
+.fb-wrap:hover .fb-tip,
+.fb-wrap:focus-within .fb-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.fb-mail {
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.fb-hint {
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  gap: 8px;
+}
+
+.nav-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill {
+  height: 28px;
+  border: 1px solid var(--pill-border);
+  border-radius: var(--radius-ctrl);
+  background: var(--pill-bg);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.08s ease, border-color 0.16s ease;
+}
+
+.pill svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+.pill:hover {
+  background: var(--pill-bg-hover);
+  color: var(--ink);
+}
+
+.pill:active {
+  transform: scale(0.96);
+}
+
+#prev:active, #next:active, #today:active, .dp-nav:active {
+  transform: scale(0.96);
+  transition-duration: 0s;
+}
+
+.pill.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 4px 18px var(--accent-glow);
+}
+
+.pill.primary:hover {
+  background: var(--accent-hover);
+}
+
+.pill.on {
+  background: var(--pill-on-bg);
+  border-color: var(--pill-on-border);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pill.on:hover {
+  background: var(--pill-on-bg-hover);
+}
+
+.pill.hidden {
+  display: none;
+}
+
+/* 数据加载失败提示条 */
+.error-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 20px 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-ctrl);
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--amber);
+  font-size: 0.85rem;
+}
+.error-bar.hidden {
+  display: none;
+}
+
+.date-block {
+  position: relative; /* .date-pop 的定位基准 */
+  display: flex;
+  align-items: center;
+  margin: 0 4px;
+}
+
+#date-btn {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  margin: -4px -8px; /* 只是把可点热区撑大，视觉位置和原来一样 */
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+#date-btn:hover {
+  background: var(--row-hover);
+}
+
+#date-btn:hover .db-chev {
+  color: var(--ink-soft);
+}
+
+.db-chev {
+  align-self: center;
+  color: var(--faint);
+  transition: color 0.16s ease;
+}
+
+/* 点日期弹出的小日历。
+   用绝对定位挂在 .date-block 上 —— .glass 没有 overflow:hidden，不会被裁。
+   .header 那条 z-index 是为了压住后面的 .stats / .list-card（.glass 因为
+   backdrop-filter 会自成层叠上下文，不抬 header 的话弹层会被后面的卡片盖住）。 */
+.date-pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 60;
+  width: 272px;
+  padding: 10px;
+  border-radius: var(--radius-ctrl);
+  background: var(--glass-strong);
+  border: 1px solid var(--panel-edge);
+  outline: 1px solid var(--panel-edge-out);
+  box-shadow: var(--shadow);
+}
+
+.date-pop.hidden {
+  display: none;
+}
+
+.dp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 8px;
+}
+
+.dp-head b {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.dp-nav {
+  transition: transform 0.08s ease;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--pill-border);
+  border-radius: 9px;
+  background: var(--pill-bg);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.dp-nav:hover {
+  background: var(--pill-bg-hover);
+  color: var(--ink);
+}
+
+.dp-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  padding-bottom: 4px;
+}
+
+.dp-week span {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--faint);
+}
+
+.dp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+
+.dp-day {
+  position: relative;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.dp-day:hover {
+  background: var(--row-hover);
+}
+
+.dp-day.dim {
+  color: var(--faint);
+}
+
+/* 有记录的日子：底下一个小点。用"有没有"而不是强度 —— 定位是「跳日期」，不是看趋势 */
+.dp-day.has::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.dp-day.today {
+  border-color: var(--pill-on-border);
+}
+
+.dp-day.sel {
+  background: var(--pill-on-bg);
+  border-color: var(--pill-on-border);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.dp-foot {
+  display: flex;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.dp-foot .pill {
+  flex: 1 1 auto;
+}
+
+#date-label {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#date-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.segmented {
+  position: relative;
+  display: inline-flex;
+  margin-top: 10px;
+  background: var(--seg-bg);
+  border: 1px solid var(--border);
+  /* 胶囊：外面和里面那两块选中块要一起圆到头，不然两端收口对不上 */
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.segmented .indicator {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  background: var(--seg-indicator);
+  border-radius: 999px;
+  box-shadow: none;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.25s ease;
+  pointer-events: none;
+}
+
+.segmented button {
+  position: relative;
+  z-index: 1;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.18s ease;
+}
+
+.segmented button.active {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 12px;
+  border-right: 1px solid var(--divider);
+}
+
+.stat:last-child {
+  border-right: none;
+}
+
+.stat-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--ink);
+  font-family: "Fira Code", "Fira Sans", monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+}
+
+.stat-extra {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.chart-card {
+  padding: 14px 20px 12px;
+}
+
+.chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 8px;
+}
+
+.chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 74px;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(25% - 1px),
+    var(--chart-grid) calc(25% - 1px),
+    var(--chart-grid) 25%
+  );
+}
+
+.chart .col {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+}
+
+.chart .bar {
+  position: relative;
+  width: 100%;
+  background: var(--accent);
+  opacity: 0.78;
+  border-radius: 4px 4px 0 0;
+  transition: opacity 0.15s ease;
+}
+
+/* 柱子顶边上方 6px 也算命中（很矮的柱子不然点不到）；再往上的空白仍然不触发浮层 */
+.chart .bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  height: 6px;
+}
+
+.chart .bar:hover {
+  opacity: 1;
+}
+
+/* 只有停在某个色块（bar）上时才让其余柱子变暗；鼠标悬在空白处/空列不变暗 */
+.chart:has(.bar:hover) .bar:not(:hover) {
+  opacity: 0.4;
+}
+
+.chart-labels {
+  display: flex;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.chart-labels .lab {
+  flex: 1;
+  text-align: center;
+  font-size: 9px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* 趋势视图：默认隐藏，通过「趋势」按钮进入；进入后隐藏统览/列表，图表放大填充 */
+#trend-view {
+  display: none;
+}
+
+body.trend-on #stats,
+body.trend-on #list-view {
+  display: none;
+}
+
+body.trend-on #trend-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+body.trend-on .chart {
+  flex: 1;
+  height: auto;
+  min-height: 120px;
+}
+
+.chart-tip {
+  position: fixed;
+  z-index: 99;
+  /* 保持不吃鼠标事件：浮层就在光标上方，能接收事件的话会"粘住"鼠标（滚轮改绑在图表上） */
+  pointer-events: none;
+  background: var(--glass-strong);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctrl);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+  padding: 9px 12px;
+  font-size: 11px;
+  color: var(--ink);
+  min-width: 120px;
+  max-width: 240px;
+}
+
+.chart-tip .tip-title {
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 5px;
+}
+
+.chart-tip .tip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 1.5px 0;
+}
+
+.chart-tip .tip-row span:last-child {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tip .tip-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  border-top: 1px solid var(--divider);
+  margin-top: 5px;
+  padding-top: 5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.chart-tip .tip-total span:last-child {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.chart-tip .tip-empty {
+  color: var(--faint);
+}
+
+/* 全部应用列在这里，超出高度就滚轮翻看（滚轮绑在图表上，见 main.ts） */
+.chart-tip .tip-list {
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  margin-right: -4px;
+}
+
+.chart-tip .tip-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+/* 浮层很小，滚动条用比全局更淡的一档（--divider），悬停时才回到常规浓度 */
+.chart-tip .tip-list::-webkit-scrollbar-thumb {
+  background: var(--divider);
+  border-radius: 6px;
+}
+
+.chart-tip .tip-list::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb);
+}
+
+.list-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.list-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 8px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* 应用列表搜索框：靠右放（margin-left:auto 吃掉剩余空间），只过滤列表行，不影响任何统计口径 */
+.app-search {
+  width: 200px;
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  user-select: text;
+  outline: none;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.app-search::placeholder {
+  color: var(--faint);
+}
+
+.app-search:focus {
+  border-color: var(--pill-on-border);
+  background: var(--btn-bg-hover);
+}
+
+.row.filtered-out,
+.row-detail.filtered-out {
+  display: none;
+}
+
+.filter-empty {
+  padding: 28px 0;
+  text-align: center;
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 20px 6px;
+}
+
+.list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.list::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 8px;
+}
+
+.list::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--divider-soft);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  position: relative;
+  cursor: pointer;
+  animation: rowIn 0.2s ease;
+}
+
+.row > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 自动刷新重建列表时不再重播行入场动画（仅首帧播放，见 main.ts renderList） */
+.list.no-anim .row {
+  animation: none;
+}
+
+.row::before {
+  content: "";
+  position: absolute;
+  inset: 2px 0;
+  border-radius: 10px;
+  background: var(--row-hover);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+}
+
+/* 进度条底轨：让色块填充有对比，短时长也能看清占比 */
+.row::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 5px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--seg-bg);
+  pointer-events: none;
+}
+
+@keyframes rowIn {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.row:hover::before,
+.row.active::before {
+  opacity: 1;
+}
+
+.row-detail {
+  padding: 10px 10px 12px;
+  border-bottom: 1px solid var(--divider-soft);
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.row-detail::-webkit-scrollbar {
+  width: 6px;
+}
+
+.row-detail::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 8px;
+}
+
+.row-detail::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+
+.det-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+.det-head span:last-child {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.det-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: 12px;
+}
+
+.det-time {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.det-val {
+  color: var(--muted);
+  font-family: "Fira Code", "Fira Sans", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.det-more {
+  padding: 4px 0 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.det-timeline {
+  margin: 6px 0 4px;
+}
+
+.tl-track {
+  position: relative;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--seg-bg);
+  overflow: hidden;
+}
+
+.tl-block {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 3px;
+  min-width: 3px;
+  opacity: 0.9;
+}
+
+.tl-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 9px;
+  color: var(--faint);
+}
+
+/* 明细面板里的「标记为游戏 / 取消标记」。沿用 .pill 那套配色，只是矮一点、
+   字号小一点，免得在明细面板里喧宾夺主。 */
+.det-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -2px 0 10px;
+}
+
+.det-mark {
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid var(--pill-border);
+  border-radius: var(--radius-ctrl);
+  background: var(--pill-bg);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.08s ease, border-color 0.16s ease;
+}
+
+.det-mark:hover {
+  background: var(--pill-bg-hover);
+  color: var(--ink);
+}
+
+.det-mark:active {
+  transform: scale(0.96);
+}
+
+.det-mark.on {
+  background: var(--pill-on-bg);
+  border-color: var(--pill-on-border);
+  color: var(--ink);
+}
+
+.det-mark.on:hover {
+  background: var(--pill-on-bg-hover);
+}
+
+.det-note {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.det-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 11px;
+}
+
+.det-day-name {
+  width: 44px;
+  flex: none;
+  color: var(--ink-soft);
+}
+
+.det-day-track {
+  flex: 1;
+  height: 6px;
+  background: var(--seg-bg);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.det-day-bar {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  opacity: 0.8;
+  min-width: 2px;
+}
+
+.det-day-val {
+  width: 40px;
+  flex: none;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 明细里的「历史趋势」：沿用 .det-mark 的按钮和 .det-day 的行，只补自己的排布。
+   不新起一套配色/控件，黑玻璃观感与布局保持原样。 */
+.det-trend {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider-soft);
+}
+
+.det-trend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.det-trend-range {
+  display: flex;
+  gap: 4px;
+}
+
+.det-trend-range button {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--pill-border);
+  border-radius: var(--radius-ctrl);
+  background: var(--pill-bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.det-trend-range button:hover {
+  background: var(--pill-bg-hover);
+  color: var(--ink);
+}
+
+.det-trend-range button[aria-pressed="true"] {
+  background: var(--pill-on-bg);
+  border-color: var(--pill-on-border);
+  color: var(--ink);
+}
+
+.det-trend-note {
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 4px;
+}
+
+.det-trend-msg {
+  padding: 4px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.det-trend-retry {
+  margin-left: 6px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--pill-border);
+  border-radius: var(--radius-ctrl);
+  background: var(--pill-bg);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.det-trend-retry:hover {
+  background: var(--pill-bg-hover);
+  color: var(--ink);
+}
+
+.det-trend-row .det-day-name {
+  width: 58px;
+}
+
+.det-trend-row .det-day-val {
+  width: 62px;
+  font-family: "Fira Code", "Fira Sans", monospace;
+}
+
+/* 零记录日：不画那条 2px 的兜底细条，只留数字 0 */
+.det-day-bar.zero {
+  min-width: 0;
+}
+
+.row-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-sub {
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-time {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: "Fira Code", "Fira Sans", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.row-bar {
+  position: absolute;
+  left: 8px;
+  bottom: 5px;
+  height: 3px;
+  border-radius: 3px;
+  min-width: 6px;
+  max-width: calc(100% - 16px);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--faint);
+  font-size: 13px;
+  gap: 8px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  background: var(--footer-bg);
+  border-top: 1px solid var(--divider-soft);
+  color: var(--muted);
+  font-size: 12px;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.footer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+#total {
+  margin-left: auto;
+  color: var(--ink);
+  font-weight: 700;
+  font-family: "Fira Code", "Fira Sans", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 主题切换过渡：View Transitions + 径向渐变遮罩的圆形 soft-reveal ----
+   旧主题整页作为底层(new 快照_old(root))，新主题作为上层(new 快照_new(root))。
+   新快照用「中心实、边缘羽化」的圆形径向遮罩从 #theme 按钮中心软边放大:
+   圆内=新配色,圆外=旧配色,波前是一条黑↔白渐变的柔和过渡带(--soft 决定羽化宽度)。
+   --rx/--ry/--reveal-final/--soft 由 main.ts 注入根元素;--reveal 注册为可插值长度。 */
+@property --reveal {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  animation: revealFeather 0.75s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  -webkit-mask-image: radial-gradient(circle at var(--rx, 0px) var(--ry, 0px),
+    #000 0, #000 calc(var(--reveal) - var(--soft, 46px)), transparent var(--reveal));
+  mask-image: radial-gradient(circle at var(--rx, 0px) var(--ry, 0px),
+    #000 0, #000 calc(var(--reveal) - var(--soft, 46px)), transparent var(--reveal));
+}
+
+@keyframes revealFeather {
+  from { --reveal: 0px; }
+  to   { --reveal: var(--reveal-final, 1200px); }
+}
+
+/* ---- 设置弹窗内容（外壳复用 .hide-modal / .hide-panel / .hide-head）---- */
+.set-list {
+  padding: 4px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.set-row:last-child {
+  border-bottom: none;
+}
+
+/* 多选一的设置项：标签在上、选项横排（原生 select 的下拉列表跟不了主题） */
+.set-row.col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.set-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.set-pills button {
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ctrl);
+  background: var(--btn-bg);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.set-pills button:hover {
+  background: var(--btn-bg-hover);
+  color: var(--ink);
+  border-color: var(--accent);
+}
+
+.set-pills button.active {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+/* 「开 / 关」这种两个大字的开关：高点、字大点，铺满一行 */
+.set-pills.switch button {
+  height: 34px;
+  font-size: 13px;
+}
+
+/* 开关下面那一行状态小字（比如"记录后台：运行中"） */
+.set-state {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* 「关于 → 更新地址」那行占位：GitHub 链接通常一长串，允许在框内折行，
+   别把 420px 的设置面板撑破（填上真实地址后就靠这条）。 */
+.set-state b.set-url {
+  word-break: break-all;
+}
+
+/* 点下去到结果回来这一段：按钮自己变淡一点。
+   不然"点一个本来就亮着的开"完全没有视觉反馈，看着就像点了没反应。 */
+.set-pills button.busy {
+  opacity: 0.55;
+}
+
+/* 危险操作（卸载里那个"连记录一起删除"）：红字红边，别让人误点 */
+.set-pills button.danger {
+  color: #e0736f;
+  border-color: rgba(224, 115, 111, 0.45);
+}
+
+.set-pills button.danger:hover {
+  color: #fff;
+  background: rgba(224, 115, 111, 0.8);
+  border-color: transparent;
+}
+
+/* 设置面板底部两行小字：记录文件路径 + 首次使用提示 */
+.set-foot {
+  padding: 0 18px 16px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--muted);
+  /* 底部这两行是钉在下边的：绝不允许被列表挤小/裁掉（原来会"被吃掉"） */
+  flex: 0 0 auto;
+}
+
+.set-foot b {
+  font-weight: 600;
+  color: var(--ink-soft);
+  word-break: break-all;
+}
+
+/* 版本标记：放在设置弹窗标题栏右侧（最下面那行会被面板底边裁掉，标题栏永远不会） */
+.set-ver {
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  /* 别再叠 opacity：标题栏的底色本来就淡，再乘一次就看不见了（这个坑踩过两次） */
+  opacity: 1;
+  color: var(--muted);
+  user-select: text;
+}
+
+/* 标题栏右侧那一小撮：版本号 + 关闭按钮 */
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.set-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.set-label em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ---- 隐藏应用弹窗(标题栏圆点 2 秒内连点 3 次触发) ---- */
+/* 说明：曾经想用 body.modal-open #app { filter: blur(10px) } 来"糊弹窗背后"，
+   但那是把整个主界面都糊了（用户明确不要），已撤掉。
+   现在靠 .glass.hide-panel 自己的 backdrop-filter 只糊面板脚下那一块，其余不动。 */
+
+.hide-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 遮罩不加模糊、不压暗：弹窗背后保持原样，层次靠面板自身的毛玻璃 + 描边 + 投影 */
+  background: transparent;
+  /* 打开/关闭只做"缩放 + 上浮"，不做淡化。
+     面板是半透明的：一旦用 opacity 淡化，中途的"底色 × 透明度"必然低于最终值，
+     背后内容会比平时更透（或显得更暗）—— 那是淡化固有的现象，缩放就没有。
+     visibility 参与过渡，只是为了等关闭动画播完再真正隐藏（display:none 会当场切断）。 */
+  visibility: visible;
+  /* 这个值必须等于"关闭动画"的时长：visibility 从 visible → hidden 是在过渡结束时才翻转的，
+     多给的那 90ms 就是"缩完还挂着不动"的那段（实测关闭全程 366ms 里有 ~150ms 是死的）。 */
+  transition: visibility 0.24s;
+}
+.hide-modal.hidden {
+  visibility: hidden;
+}
+
+/* 面板的进出场：缩放 + 上浮。没有 opacity 变化，所以全程透光度恒定，
+   不会出现"淡入中途比最终更透/更暗"的那一瞬。
+
+   关闭（→ .hidden）单独给一条曲线：cubic-bezier(.4,0,1,1) 是**加速**曲线 ——
+   越缩越快、缩到头正好消失。之前那条 .25,.8,.35,1 是强缓出：前 140ms 走完大半，
+   剩下 200ms 几乎不动，看着就是"卡一下，然后啪地不见"。
+   幅度也从 scale .94 提到 .88：只缩 6% 基本看不出来在动。
+
+   will-change 提层：面板带着 30px 模糊投影，缩放时不让它每帧重新光栅。 */
+.hide-modal .hide-panel {
+  transform: scale(1) translateY(0);
+  transition: transform 0.32s cubic-bezier(0.25, 0.8, 0.35, 1);
+  will-change: transform;
+}
+.hide-modal.hidden .hide-panel {
+  transform: scale(0.88) translateY(14px);
+  transition: transform 0.24s cubic-bezier(0.4, 0, 1, 1);
+}
+.hide-panel {
+  width: min(420px, 82vw);
+  max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.hide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--divider);
+  font-weight: 700;
+  font-size: 14px;
+}
+.hide-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.hide-close:hover {
+  color: var(--ink);
+}
+.hide-tip {
+  padding: 10px 18px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.hide-list {
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+}
+/* 弹窗这个列表以前漏了滚动条样式，用的是系统默认的粗白条，在玻璃上很扎眼 */
+.hide-list::-webkit-scrollbar {
+  width: 6px;
+}
+.hide-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.hide-list::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 6px;
+}
+.hide-list::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+.hide-empty {
+  color: var(--faint);
+  font-size: 12px;
+  text-align: center;
+  padding: 18px 0;
+}
+.hide-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.hide-item:hover {
+  background: var(--row-hover);
+}
+/* 勾选框：不用系统那套（深色玻璃上一块白方块很出戏），自己做圆角小方块 */
+.hide-item input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  position: relative;
+  cursor: pointer;
+  border-radius: 5px;
+  border: 1px solid var(--pill-border);
+  background: var(--pill-bg);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.hide-item input[type="checkbox"]:hover {
+  border-color: var(--pill-on-border);
+}
+.hide-item input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: transparent;
+}
+.hide-item input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 1px;
+  width: 4px;
+  height: 9px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.hide-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.hide-item.hidden-check .hide-name {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+.hide-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-family: "Fira Code", "Fira Sans", monospace;
+}
+
+/* ============================================================================
+   自研玻璃外壳 v2 —— 窗口本身是一块毛玻璃
+   ----------------------------------------------------------------------------
+   做法（与 Electron 那套抓屏玻璃无关，全部重写）：
+     底 = 一张按屏幕坐标对齐的定格桌面图（Rust 抓一帧 → canvas，见 backdrop.ts）
+     它上面压四层：
+       1) 26px 模糊 + 提饱和：Tauri/WebView2 里 backdrop-filter 不渲染，但 filter: blur() 可以
+       2) 单向渐变罩色：上薄下厚 —— 平铺色是塑料膜，渐变才有厚度和方向
+       3) 渐变描边 + 顶部倒角高光 + 跟随鼠标的镜面反光
+       4) 噪点：去模糊色带
+   窗口平时不做抓屏隐身（只在抓那一帧的 ~70ms 临时隐身），所以 QQ 截图 / 录屏拍得到。
+   ============================================================================ */
+:root {
+  --win-radius: 32px;
+  --tint-rgb: 10, 10, 14;
+  --tint-a: 0.25;
+  --card-a: 0.55; /* 屏幕时间 / 今日使用 / 应用 这三块面板：比整窗更实一点 */
+  --modal-tint: 0.62; /* 弹窗面板底色：再实一点（无模糊垫底，太透就压不住字） */
+  /* 面板边：不画线，用内侧微光+外圈柔光把边界"晕"出来（避免 1px 圆弧锯齿） */
+  --edge-top: rgba(255, 255, 255, 0.5);
+  --edge-glow: rgba(255, 255, 255, 0.05);
+  --rim: 0.34;
+  --noise: 0.024;
+  --lightangle: 143deg;
+  --mx: 50%; /* 高光中心（光标位置），JS 会按 px 覆盖 */
+  --my: 22%;
+  --bg-x: 0px;
+  --bg-y: 0px;
+}
+
+:root[data-theme="light"] {
+  --tint-rgb: 255, 255, 255;
+  /* 白色毛玻璃（用户选的那档）：整窗 45%、里面卡片再叠一层 34%、弹窗 45%。
+     原来是 .35/.84/.82 —— 卡片和弹窗基本是白的，玻璃感没了。 */
+  --tint-a: 0.45;
+  --card-a: 0.34;
+  --modal-tint: 0.45;
+  --edge-top: rgba(255, 255, 255, 0.95);
+  --edge-glow: rgba(120, 130, 150, 0.07);
+  --rim: 0.85; /* 白底上描边不加强就看不见 */
+}
+
+/* 窗口透明：圆角以外什么都不画，露出真实桌面 */
+html,
+body {
+  background: transparent;
+}
+
+body {
+  border-radius: var(--win-radius);
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+}
+
+#win-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: var(--win-radius);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.26s ease;
+}
+
+:root[data-bg-ready="1"] #win-bg {
+  opacity: 1;
+}
+
+#bg-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  display: block;
+  /* 按屏幕坐标摆放：窗口拖动时只改 transform → 纯合成层平移，不重绘、不重新模糊 */
+  /* 平移由 JS 直接写在 style 上（见 backdrop.ts 的 place()）：走 :root 变量会触发整棵树样式重算 */
+  /* 模糊不在这儿做：这个窗口里滤镜是软件光栅的，每帧糊整层会吃满一个核。
+     backdrop.ts 在 1/DIV 的小图上糊好，这里只负责放大。 */
+  will-change: transform;
+}
+
+.win-tint {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  /* 玻璃的厚度感：上边一道镜面白、下边一道暗，左右各一点（glassfx 的四边内描边配方，调弱） */
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+    inset 1px 0 1px rgba(255, 255, 255, 0.09),
+    inset -1px 0 1px rgba(0, 0, 0, 0.09);
+  background: linear-gradient(
+    var(--lightangle),
+    rgba(var(--tint-rgb), calc(var(--tint-a) * 0.62)) 0%,
+    rgba(var(--tint-rgb), var(--tint-a)) 52%,
+    rgba(var(--tint-rgb), calc(var(--tint-a) * 1.35)) 100%
+  );
+}
+
+/* 高光那层已按需求删掉（原来是 glassfx 风格的"光标跟随 bloom + 静态斜向反光条"）。
+   留个记号：要恢复的话，就是 .win-sheen 一层 + backdrop.ts 里的 --mx/--my 那套。 */
+
+.win-noise {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: var(--noise);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.win-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    var(--lightangle),
+    rgba(255, 255, 255, calc(var(--rim) * 1.25)) 0%,
+    rgba(255, 255, 255, calc(var(--rim) * 0.22)) 34%,
+    rgba(255, 255, 255, 0.03) 62%,
+    rgba(255, 255, 255, calc(var(--rim) * 0.55)) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* 标题栏本身是玻璃的一部分：去掉自己的底色，只留那条分隔线 */
+.titlebar {
+  background: transparent;
+  border-radius: var(--win-radius) var(--win-radius) 0 0;
+}
+
+/* 三块主面板（屏幕时间 / 今日使用 / 应用）：底要比整窗实，字才压得住 */
+.glass.header,
+.glass.stats,
+.glass.list-card {
+  background: rgba(var(--tint-rgb), var(--card-a));
+}
+
+/* 主面板不需要 backdrop-filter（这个窗口里它基本不渲染，留着只是逐帧成本）。 */
+.glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 但弹窗面板要它 —— 只糊面板脚下那一块，别的地方一动不动。
+   面板不大（420px 宽），就算真渲染，代价也就那一小块。 */
+.hide-modal .hide-panel {
+  -webkit-backdrop-filter: blur(30px) saturate(1.45);
+  backdrop-filter: blur(30px) saturate(1.45);
+  background: rgba(var(--tint-rgb), var(--modal-tint));
+}
+
+/* 圆角形状：
+   squircle = 超椭圆(苹果那种，曲率连续)；round = 普通圆弧(浏览器默认)。
+   试过一阵超椭圆，最终定回普通圆弧 —— 想换回来的话把下面这行改成 squircle 即可。 */
+*,
+*::before,
+*::after {
+  corner-shape: round;
+}
+
+/* 正圆的那三个圆点：squircle 会把 border-radius:50% 也压成"圆角方"，
+   所以即使切回超椭圆，这几个也要显式退回 round。 */
+.tb-dot,
+.dot,
+.footer-dot {
+  corner-shape: round;
+}
+
+/* ============================================================================
+   独立弹窗窗口（?modal=… 时 body 带 modal-mode）
+   弹窗现在是自己的系统小窗：窗口 = 面板 + 四周 24px 留白（留白是给投影的，
+   窗口本身透明，所以面板圆角外能透出桌面）。
+   ============================================================================ */
+body.modal-mode {
+  padding: 24px;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+body.modal-mode #app,
+body.modal-mode #win-bg,
+body.modal-mode #chart-tip {
+  display: none !important;
+}
+
+/* 面板铺满窗口；去掉遮罩层那套定位和进出场动画（拖窗口时它不该动） */
+body.modal-mode .hide-modal {
+  position: static;
+  inset: auto;
+  display: block;
+  visibility: visible !important;
+  background: transparent;
+  transition: none;
+}
+body.modal-mode .hide-modal.hidden {
+  visibility: visible !important;
+}
+body.modal-mode .hide-panel {
+  width: 100%;
+  height: 100%;
+  /* 必须给硬上限。弹窗窗口里 height:100% 是撑开的（父级 #settings-modal 高度是 auto），
+     面板就按内容长到 835px，而窗口只有 732px —— 多出来的部分被 body 的 overflow:hidden
+     直接裁掉，且因为面板没被约束过，.set-list 的 overflow-y:auto 永远不触发（实测踩过）。
+     减 48 = body.modal-mode 的上下各 24px 留白。加上它之后：内容装得下就正常显示，
+     装不下就在列表里滚、底部两行小字永远钉在框内。 */
+  max-height: calc(100vh - 48px);
+  transform: none !important;
+  transition: none;
+  border-radius: 22px;
+  position: relative;
+  /* 边框（用户要的"看清边界"）：亮线管深色背景，外面那条暗线管亮墙纸 ——
+     原来只有一圈很淡的内描边，浅灰蓝墙纸上边界基本糊在一起。 */
+  border: 1px solid var(--panel-edge);
+  outline: 1px solid var(--panel-edge-out);
+  /* 边缘照抄主界面：.glass 的顶部受光 + 内侧微光 + .win-tint 的四边内描边。
+     唯独不加 .glass 那圈外发光 (0 0 20px var(--edge-glow)) —— 它是往四边都糊出去的，
+     浅色桌面上会读成"背后一圈阴影"。噪点和朝向光圈由下面两条伪元素补上。 */
+  box-shadow:
+    inset 0 3px 10px -6px var(--edge-top),
+    inset 0 0 22px var(--edge-glow),
+    inset 0 1px 1px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+    inset 1px 0 1px rgba(255, 255, 255, 0.09),
+    inset -1px 0 1px rgba(0, 0, 0, 0.09);
+}
+
+/* 噪点层（对齐 .win-noise），垫在内容下面（面板里那几块内容都是 z-index:1） */
+body.modal-mode .hide-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  opacity: var(--noise);
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* 朝向光圈（对齐 .win-rim）：mask 抠出 1px 环，受光侧亮、背光侧几乎没有 —— 不画一条实线 */
+body.modal-mode .hide-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    var(--lightangle),
+    rgba(255, 255, 255, calc(var(--rim) * 1.25)) 0%,
+    rgba(255, 255, 255, calc(var(--rim) * 0.22)) 34%,
+    rgba(255, 255, 255, 0.03) 62%,
+    rgba(255, 255, 255, calc(var(--rim) * 0.55)) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* 弹窗的毛玻璃底：抓来的快照画在这里（面板 overflow:hidden 会把超出部分裁掉） */
+body.modal-mode #modal-bg {
+  position: absolute;
+  left: -24px;
+  top: -24px;
+  z-index: 0;
+  pointer-events: none;
+}
+
+body.modal-mode .hide-panel > .hide-head,
+body.modal-mode .hide-panel > .hide-tip,
+body.modal-mode .hide-panel > .hide-list,
+body.modal-mode .hide-panel > .set-list,
+body.modal-mode .hide-panel > .set-foot {
+  position: relative;
+  z-index: 1;
+}
+
+/* 设置面板的左侧栏目栏。
+   为什么竖着放：原来 6 组设置一路堆到底，面板自然高 835px，而弹窗窗口只放得下 684px，
+   最下面被裁掉。分成四栏之后，面板高度只取决于「最高的那一栏」。
+   竖rail 比顶部分段还省一行，而且以后加到 6 栏也不会变高。 */
+.split {
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.rail {
+  position: relative; /* 滑动高亮块 .rail-ind 的定位基准 */
+  flex: 0 0 92px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 当前栏目那块会滑过去的高亮。和 .segmented .indicator 同一套思路：
+   绝对定位一个块、只动 top/height，按钮本身不参与重绘。
+   缓动曲线也照抄主界面那颗（.16,1,.3,1 = 收尾很软，不会"啪"地停）。 */
+.rail-ind {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 0;
+  border-radius: 12px;
+  background: var(--pill-on-bg);
+  pointer-events: none;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.25s ease;
+}
+
+.rail button {
+  position: relative;
+  z-index: 1; /* 压在高亮块上面 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 4px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.rail button svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.rail button:hover {
+  color: var(--ink-soft);
+}
+
+.rail button.active {
+  /* 底色交给会滑动的 .rail-ind，按钮自己不再变色 ——
+     否则切换时旧按钮的底色是"瞬间消失"而不是"滑走"。 */
+  background: transparent;
+  color: var(--ink);
+}
+
+.split .set-list {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 栏目切换：非当前栏目整块不显示（只有一个 [data-pane] 可见） */
+.set-list > [data-pane].hidden {
+  display: none;
+}
+
+/* 设置面板：列表可滚、底部那两行小字钉在下边（内容再长也不会把 footer 顶出去） */
+body.modal-mode #settings-modal .hide-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 栏目栏 + 列表这两块要一起把面板撑满：.split 是 .hide-panel 的 flex 子项，
+   它长不高的话里面的 .set-list 就算写了 overflow-y:auto 也没得可滚。 */
+body.modal-mode #settings-modal .split {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+body.modal-mode #settings-modal .set-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto; /* 内容再长也在框内滚，绝不把底部那两行文字顶到框外 */
+}
+body.modal-mode .hide-head {
+  cursor: grab;
+}
+body.modal-mode .hide-head:active {
+  cursor: grabbing;
+}
+body.modal-mode .hide-list {
+  max-height: none;
+  flex: 1;
+}
+
+
+
+
+
+

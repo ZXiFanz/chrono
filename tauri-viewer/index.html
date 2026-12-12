@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chrono</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div class="titlebar" id="titlebar">
+        <div class="tb-brand">
+          <span class="tb-dot" id="tb-dot"></span>
+          <span class="tb-name">Chrono</span>
+        </div>
+        <div class="tb-space"></div>
+        <div class="tb-controls">
+          <button class="tb-btn" id="tb-min" title="最小化">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.1" fill="none"/></svg>
+          </button>
+          <button class="tb-btn" id="tb-max" title="最大化">
+            <svg class="ic-max" width="10" height="10" viewBox="0 0 10 10"><rect x="0.6" y="0.6" width="8.8" height="8.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            <svg class="ic-restore" width="10" height="10" viewBox="0 0 10 10"><path d="M3 1 v3 a1.5 1.5 0 0 0 1.5 1.5 h3" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 3 H1.5 A1.5 1.5 0 0 0 0 4.5 V8.5 A1.5 1.5 0 0 0 1.5 10 H5.5 A1.5 1.5 0 0 0 7 8.5 V7.5" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="3" y="3" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.2" rx="0.6"/></svg>
+          </button>
+          <button class="tb-btn tb-close" id="tb-close" title="关闭">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.2 1.2 L8.8 8.8 M8.8 1.2 L1.2 8.8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <header class="glass header">
+        <div class="title-row">
+          <h1>屏幕时间</h1>
+          <div class="title-meta">
+            <!-- 记录状态胶囊：没在跑时点一下就开始记录（对方机器没设开机自启也用得上） -->
+            <button type="button" id="rec-pill" class="rec-pill" title=""></button>
+            <span id="update-label"></span>
+            <button id="settings" class="icon-btn" title="设置">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+            <button id="theme" class="icon-btn" title="切换深色模式">
+              <svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+              <svg class="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            </button>
+            <span class="fb-wrap">
+              <button id="feedback" class="icon-btn fb-btn" title="反馈与建议">?</button>
+              <span class="fb-tip" role="tooltip">
+                遇到问题或想提建议？
+                <b class="fb-mail">zhangxifan3@163.com</b>
+                <em class="fb-hint" id="fb-hint">点一下可直接复制</em>
+              </span>
+            </span>
+          </div>
+        </div>
+        <div class="nav-row">
+          <button id="prev" class="pill" title="上一页">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div class="date-block">
+            <!-- 日期本身就是按钮：点开一个小日历跳日期。
+                 光靠 ‹ › 一天天翻，用久了想回到"上个月某天"要点很多下。 -->
+            <button type="button" id="date-btn" title="跳到某一天" aria-expanded="false" aria-controls="date-pop">
+              <span id="date-label"></span>
+              <span id="date-sub"></span>
+              <svg class="db-chev" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="date-pop hidden" id="date-pop">
+              <div class="dp-head">
+                <button type="button" class="dp-nav" id="dp-prev" title="上个月">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+                <b id="dp-title"></b>
+                <button type="button" class="dp-nav" id="dp-next" title="下个月">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+              </div>
+              <!-- 周一开头。有记录的日子底下点一个小点（见 main.ts 的 renderDatePop） -->
+              <div class="dp-week"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+              <div class="dp-grid" id="dp-grid"></div>
+              <div class="dp-foot"><button type="button" class="pill" id="dp-today">今天</button></div>
+            </div>
+          </div>
+          <button id="next" class="pill" title="下一页">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <div class="nav-actions">
+            <button id="today" class="pill primary hidden">今天</button>
+            <button id="game" class="pill">游戏</button>
+            <button id="trend" class="pill">趋势</button>
+          </div>
+        </div>
+        <div class="segmented" id="segmented">
+          <span class="indicator" id="seg-indicator"></span>
+          <button data-view="day" class="active">日</button>
+          <button data-view="week">周</button>
+          <button data-view="month">月</button>
+        </div>
+      </header>
+
+      <div id="error-bar" class="error-bar hidden">数据加载失败，请检查 chrono.db 是否被占用或损坏。</div>
+
+      <!-- 今日/本周/本月：跟选中的日期无关，永远不动，所以留在翻页块外面 -->
+      <section class="glass stats" id="stats"></section>
+
+      <!-- 换日时整块横推的容器：只有会跟着日期变的那两块（趋势图 + 应用列表）在里面 -->
+      <div id="pages">
+        <section class="glass chart-card" id="trend-view">
+          <div class="chart-head">
+            <span>使用趋势</span>
+            <span id="chart-sub"></span>
+          </div>
+          <div id="chart" class="chart"></div>
+          <div id="chart-labels" class="chart-labels"></div>
+        </section>
+
+        <section class="glass list-card" id="list-view">
+          <div class="list-header">
+            <span>应用</span>
+            <input id="app-search" class="app-search" type="text" placeholder="搜索应用" />
+            <span>使用时长</span>
+          </div>
+          <div id="list" class="list"></div>
+          <footer class="footer">
+            <span class="footer-dot"></span>
+            <span>总计</span>
+            <span id="total"></span>
+          </footer>
+        </section>
+      </div>
+    </div>
+
+    <!-- 隐藏应用弹窗:标题栏圆点 2 秒内连点 3 次触发 -->
+    <div id="hide-modal" class="hide-modal hidden">
+      <div class="hide-panel glass">
+        <div class="hide-head">
+          <span>隐藏应用</span>
+          <button class="hide-close" id="hide-close" title="关闭">×</button>
+        </div>
+        <div class="hide-tip">勾选的应用不会出现在列表里，但其时间仍计入「今日 / 本周 / 本月」总时长。</div>
+        <div class="hide-list" id="hide-list"></div>
+      </div>
+    </div>
+
+    <!-- 设置弹窗：标题栏齿轮按钮打开。弹窗外观直接复用 hide-* 那套样式（名字是历史遗留） -->
+    <div id="settings-modal" class="hide-modal hidden">
+      <div class="hide-panel glass">
+        <div class="hide-head">
+          <span>设置</span>
+          <span class="head-right">
+            <span class="set-ver">v0.1.3 · 2026-12-12</span>
+            <button class="hide-close" id="set-close" title="关闭">×</button>
+          </span>
+        </div>
+        <!-- 左侧栏目栏：设置项分三栏，面板高度只跟「最高的那一栏」有关，
+             不再是所有设置项一路堆到底（那样一屏放不下，最下面会被窗口裁掉）。
+             图标一律用 SVG，不用字符画。 -->
+        <div class="split">
+          <div class="rail" id="set-rail">
+            <!-- 会滑动的高亮块：跟着当前栏目走，做法和主界面「日 / 周 / 月」那颗
+                 .segmented .indicator 一样（绝对定位 + 只动 top/height，不重画按钮） -->
+            <span class="rail-ind" id="set-rail-ind"></span>
+            <button type="button" class="active" data-tab="rec">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>记录
+            </button>
+            <button type="button" data-tab="look">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9c0-.5-.4-.9-.9-.9H17a3 3 0 0 1-3-3V5.9c0-.5-.4-.9-.9-.9H12z" /></svg>外观
+            </button>
+            <button type="button" data-tab="game">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="7" width="20" height="11" rx="5" /><path d="M7 11v3M5.5 12.5h3M16 12h.01M18 14h.01" /></svg>游戏
+            </button>
+            <button type="button" data-tab="about">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>关于
+            </button>
+          </div>
+          <div class="set-list">
+            <div data-pane="rec">
+              <div class="set-row col">
+                <div class="set-label">
+                  刷新间隔
+                  <em>数据多久重查一次</em>
+                </div>
+                <!-- 用横排按钮而不是原生 select：原生下拉列表在深色界面里是白底，样式改不动 -->
+                <div class="set-pills" id="refresh-pills">
+                  <button type="button" data-value="1">1 秒</button>
+                  <button type="button" data-value="5">5 秒</button>
+                  <button type="button" data-value="10">10 秒</button>
+                  <button type="button" data-value="30">30 秒</button>
+                  <button type="button" data-value="60">60 秒</button>
+                </div>
+              </div>
+              <div class="set-row col">
+                <div class="set-label">
+                  开机自动启动
+                  <em>登录 Windows 后自动开始记录</em>
+                </div>
+                <!-- 开关 = 启动文件夹里的 ChronoTracker.lnk（和 install.bat 建的是同一个） -->
+                <div class="set-pills switch" id="auto-pills">
+                  <button type="button" data-value="1">开</button>
+                  <button type="button" data-value="0">关</button>
+                </div>
+              </div>
+              <div class="set-row col">
+                <div class="set-label">
+                  后台记录
+                  <em>关掉后不再统计；界面仍然能看历史</em>
+                </div>
+                <div class="set-pills switch" id="rec-pills">
+                  <button type="button" data-value="1">开</button>
+                  <button type="button" data-value="0">关</button>
+                </div>
+                <div class="set-state" id="rec-state">记录后台：检查中…</div>
+              </div>
+            </div>
+            <div data-pane="look" class="hidden">
+              <div class="set-row col">
+                <div class="set-label">
+                  背景抓取
+                  <em>实时档最高 60 帧/秒；静态档保持当前背景。</em>
+                </div>
+                <div class="set-pills" id="bg-pills">
+                  <button type="button" data-value="60">实时 · 60 FPS</button>
+                  <button type="button" data-value="0">静态</button>
+                </div>
+              </div>
+            </div>
+
+
+            <div data-pane="game" class="hidden">
+              <div class="set-row col">
+                <div class="set-label">
+                  游戏识别
+                  <em>从本机的 Windows 游戏库、Steam / Epic 等平台清单里自动认出游戏</em>
+                </div>
+                <!-- 扫的是这一台机器自己维护的事实（GameConfigStore + 平台清单），
+                     不是写死的游戏名单 —— 换台电脑照样能认出那边的游戏 -->
+                <div class="set-pills switch" id="game-pills">
+                  <button type="button" data-value="scan">重新扫描</button>
+                </div>
+                <div class="set-state" id="game-state">装了新游戏之后点一下这里</div>
+              </div>
+            </div>
+
+            <div data-pane="about" class="hidden">
+              <div class="set-row col">
+                <div class="set-label">
+                  更新地址
+                  <em>以后检查新版本从这里取，先留位置，还没接上</em>
+                </div>
+                <div class="set-state"><b class="set-url">https://github.com/（待填）</b></div>
+              </div>
+              <div class="set-row col">
+                <div class="set-label">
+                  使用记录
+                  <em>跟 exe 放一起，拷走整个文件夹就是备份</em>
+                </div>
+                <div class="set-state"><b id="set-dbpath">…</b></div>
+              </div>
+              <div class="set-row col">
+                <div class="set-label">
+                  卸载
+                  <em>「卸载」只移除开机自启、快捷方式并停掉记录后台；记录文件保留</em>
+                </div>
+                <div class="set-pills switch" id="unin-pills">
+                  <button type="button" data-value="soft">卸载</button>
+                  <button type="button" class="danger" data-value="purge">连记录一起删除</button>
+                </div>
+                <div class="set-state" id="unin-state"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="set-foot">
+          首次使用请双击一下文件夹里的 <b>install.bat</b>，之后这些都能在这里改。
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+
+

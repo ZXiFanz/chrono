@@ -1,0 +1,41 @@
+# 运行数据（个人使用记录，不入库）
+chrono.db
+chrono.db-shm
+chrono.db-wal
+*.log*
+
+# 设计迭代备份 / 快捷方式
+_backup_*
+*.lnk
+
+# 构建产物 / 缓存
+dist/
+build/
+__pycache__/
+*.pyc
+tauri-viewer/node_modules/
+tauri-viewer/dist/
+tauri-viewer/src-tauri/target/
+
+# 可执行文件（可由 build_chrono.bat / apply_update.bat 重建）
+chrono-tracker.exe
+chrono-viewer.exe
+
+# 本机 cargo 配置（把 target 放到仓库外，各人机器路径不同，不入库）
+tauri-viewer/src-tauri/.cargo/
+
+# 本机专属：计划任务定义含机器名/用户名，调试截图是散落产物
+chrono_tracker_task.xml
+theme_check.png
+
+# 部署备份 / 重复 exe（build_chrono.bat 会重建）
+*.bak
+*.bak2
+chrono-viewer-glass.exe
+chrono-viewer-glass2.exe
+
+# 构建/调试散落产物
+*_out.txt
+_build_log.txt
+build_chrono_out.txt
+tauri-viewer/_build_last_output.txt

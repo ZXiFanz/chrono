@@ -1,0 +1,45 @@
+[package]
+name = "chrono-viewer"
+version = "0.1.3"
+description = "Chrono 查看器"
+authors = ["Chrono"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["sync", "time"] }
+windows-core = "0.61.2"
+windows-collections = "0.2.0"
+miniz_oxide = "0.8.9"
+windows = { version = "0.61.3", features = [
+    "Graphics_Capture", "Graphics_DirectX_Direct3D11", "UI",
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Direct3D11", "Win32_System_SystemInformation", "Win32_System_Performance",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+
+# 只给"改完 UI 想看效果"用的快速档：关掉全程序 LTO、放开并行。
+# 出包（build_chrono.bat / package_release.ps1 / package_update.ps1）一律仍然走上面的
+# [profile.release]，产物和质量完全不变 —— 打包脚本只会去 release\ 找 exe，
+# 这个档的产物落在 release-fast\ ，不可能混进分发包。
+# 用法：tauri-viewer\build_chrono_fast.bat
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+opt-level = 2
+debug = false
+
