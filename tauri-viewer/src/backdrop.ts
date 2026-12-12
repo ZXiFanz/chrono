@@ -409,8 +409,7 @@ export async function initBackdrop() {
   // 抓到的是纯净桌面，所以这一帧不需要隐身标记。
   // 抓失败也要把窗口放出来，只是没有玻璃底。
   // 兜底：Rust 侧 setup 里还有个 3 秒强显，防前端整个起不来时窗口永远不出现。
-  await configureDelivery();
-  await captureFirstFrame();
+  await Promise.all([configureDelivery(), captureFirstFrame()]);
   if (Number.isFinite(lastRealX)) {
     place(lastRealX, lastRealY);
     positionDirty = false;

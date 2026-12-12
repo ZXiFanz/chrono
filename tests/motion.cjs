@@ -86,6 +86,9 @@ function mock() {
         else {
             const rows = () => document.querySelectorAll('#pages .row'), list = q('#list');
             check(rows().length === 200, 'initial rows ' + rows().length);
+            list.scrollTop = 2087;
+            const topBefore = list.scrollTop;
+            const visibleBefore = rows()[48].getBoundingClientRect().top;
             const today = startDate;
             const t0 = performance.now(), old = q('#date-label').textContent;
             await click('#prev');
@@ -93,6 +96,14 @@ function mock() {
                 await frame();
             check(q('#date-label').textContent !== old, 'date did not change');
             out.dateReady = Math.round(performance.now() - t0);
+            const ghost = q('.pages-ghost .list');
+            if (ghost) {
+                out.clonedRows = ghost.querySelectorAll('.row').length;
+                check(Math.abs(ghost.scrollTop-topBefore)<=1 && ghost.scrollHeight===list.scrollHeight, 'snapshot position');
+                const peer = ghost.querySelector('[data-name="a48.exe"]');
+                check(peer, 'missing outgoing row');
+                out.jumpPx = Math.abs(peer.getBoundingClientRect().top-visibleBefore);
+            }
             await delay(300);
             const n = calls.load_usage_summaries;
             for (let i = 0; i < 10; i++)
@@ -270,6 +281,7 @@ server.listen(0, '127.0.0.1', async () => {
                     continue;
                 }
                 const m = await metrics(), start = Date.now(), result = await expr('run()'), elapsed = Date.now() - start, n = await metrics();
+                if (name === 'new' && mode === 'main' && !(result.jumpPx < 1 && result.clonedRows < 40)) throw Error('outgoing layer '+JSON.stringify(result));
                 record({ name, mode, cpu, elapsed, ...result, mainCPUms: Math.round(1000 * (n.TaskDuration - m.TaskDuration)), layout: n.LayoutCount - m.LayoutCount });
             }
         }
@@ -290,3 +302,4 @@ server.listen(0, '127.0.0.1', async () => {
         server.close();
     }
 });
+

@@ -11,6 +11,7 @@ if (Test-Path $deps) {
 }
 $env:PYTHONUTF8 = '1'
 $env:CHRONO_DB = $null
+New-Item -ItemType Directory -Force "$PSScriptRoot/../Chrono-releases" | Out-Null
 Push-Location $PSScriptRoot
 try {
     python -B tests/python_suite.py

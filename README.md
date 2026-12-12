@@ -4,22 +4,11 @@ Windows 屏幕使用时间统计。后台静默记录前台窗口，数据存本
 
 **不联网**：没有账号、没有上传、没有遥测。只用来看自己一天 / 一周 / 一月把时间花在哪。
 
-![界面截图](docs/screenshot.png)
+## 安装与更新
 
-## 直接使用（不用装 Python / Node）
+下载发行版内的 `Chrono-Setup.exe`，在 Windows x64 上打开安装向导。已有安装请确认目标目录正确，更新前备份个人数据。查看器依赖 WebView2 Runtime。
 
-1. 下载 `Chrono-portable.zip`（见本仓库的「发行版 / Releases」，或网盘链接）
-2. 解压到**可写目录**，例如 `D:\Chrono` —— **不要放 `C:\Program Files`**（那里写不了数据）
-3. 双击 `install.bat`，装好后双击桌面的「Chrono 屏幕时间」
-4. 卸载：双击 `uninstall.bat`，再删掉整个文件夹。**`chrono.db`（你的使用记录）不会被删**
-
-Win10 若界面打不开，装一下 [WebView2 Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703)（Win11 自带）。这是唯一的硬依赖，**不需要 VC++ 运行库**。
-
-## 更新
-
-关闭查看器，解压新的更新包后双击 `update.bat`。需要手动指定安装目录时，把 Chrono 文件夹拖到 `update.bat` 文件图标上，或在提示中粘贴安装目录。
-
-更新替换两个 exe，以及更新包自带的 WebView2 加载器。遇到替换失败时会尝试恢复旧程序。`chrono.db`、配置、日志和备份保留在安装目录。
+普通卸载会保留记录。删除安装目录前先备份数据库和配置，选择清空数据会删除本地记录。
 
 ## 数据与隐私
 
@@ -49,25 +38,19 @@ Win10 若界面打不开，装一下 [WebView2 Runtime](https://go.microsoft.com
 
 ## 从源码构建
 
-需要：Python 3.12（pywin32 / psutil / PyInstaller）、Rust + Node 24 + VS Build Tools 2022（MSVC）、WebView2 Runtime。
+使用 PowerShell 7.4+、Python 3.12、pywin32、psutil、PyInstaller、Node 24+、Rust stable-x86_64-pc-windows-gnu 和 MinGW64。首次构建在 tauri-viewer 运行 npm ci 并在 src-tauri 预取 Cargo.lock 依赖。构建脚本默认使用 C:\msys64\mingw64 和用户目录下的 Cargo。
+
+在仓库根目录运行以下命令。回归测试使用独立的 Edge 测试配置和模拟数据。输出保存在仓库同级的 Chrono-releases 目录，发布时请使用尚未存在的版本名。
 
 ```powershell
-# 后端记录器
-python -m PyInstaller --noconfirm chrono_tracker.spec
-
-# 查看器（按需修改 build_chrono.bat 里的 vcvars64 路径）
-tauri-viewer\build_chrono.bat
-
-# 打便携包 / 更新包
-pwsh -File package_release.ps1
-pwsh -File package_update.ps1
+pwsh -File ./check.ps1
+pwsh -File ./release.ps1 -Name 0.1.4
 ```
 
-- `tauri-viewer/src-tauri/.cargo/config.toml` 是**本机文件**（作者用它把 cargo 的 `target/` 放到仓库外），已 gitignore。嫌 `target/` 占地方可以自己建一个，写 `[build] target-dir = "..."`。
-- 改图标：`python packaging/make_icons.py` 重新生成 4 个图标文件，之后**必须重编 exe**；重编前还要删掉 `release\build\chrono-viewer-*\out\resource.rc` 和 `resource.lib`，否则 `tauri-winres` 会一直用旧图标。
-- 查看器调试时可用环境变量 `CHRONO_DB` 指定数据库；debug 编译会优先用仓库根目录的 `chrono.db`。
+发布脚本只在本地生成产物、校验清单和 Git 标签。对照测试可用 `check.ps1 -Bench`，需要 Chrono-releases/0.1.3-motion/dist 基线。回退时从对应标签或 source.zip 恢复源码，先备份个人数据，使用上一版安装包恢复程序。不要用默认配置覆盖个人配置。
 
 ## 目录结构
+
 
 | 路径 | 说明 |
 |---|---|

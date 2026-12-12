@@ -339,15 +339,19 @@ function stableColor(name: string) {
   return PROG_COLORS[h % PROG_COLORS.length];
 }
 
-function usageSignature(rows: UsageRow[]) {
+function usageSignature(rows: UsageRow[], key: string) {
+  let total = 0;
+  let last = "";
   let hash = 2166136261;
   for (const row of rows) {
+    total += row.duration_s;
+    if (row.ended_at > last) last = row.ended_at;
     for (const value of [row.process_name, row.started_at, row.ended_at, row.duration_s]) {
       const text = String(value);
       for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
     }
   }
-  return `${rows.length}:${hash}`;
+  return { sig: `${rows.length}:${hash}`, meta: `${key}:${rows.length}:${total}:${last}` };
 }
 
 function formatDateLabel() {
@@ -1122,18 +1126,23 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
     if (mySeq !== loadSeq) return;
     const includesNow = selected[0].getTime() <= now.getTime() && selected[1].getTime() > now.getTime();
     if (force || selectionChanged || includesNow || Date.now() - selectionMetaCheckedAt >= 60_000) {
-      const meta = await invoke<UsageMeta>("load_usage_meta", { start: toISO(selected[0]), end: toISO(selected[1]) });
-      if (mySeq !== loadSeq) return;
-      const nextSelectionMeta = `${selectionKey}:${meta.row_count}:${meta.total_duration_s}:${meta.max_ended_at}`;
-      if (force || selectionChanged || nextSelectionMeta !== cachedSelectionMeta) {
-        selectionRows = await invoke<UsageRow[]>("load_usage", { start: toISO(selected[0]), end: toISO(selected[1]) });
+      // 切换日期时必读明细。直接用同一份原始行计算标记，省掉一次查询。
+      const range = { start: toISO(selected[0]), end: toISO(selected[1]) };
+      let needRows = force || selectionChanged;
+      if (!needRows) {
+        const meta = await invoke<UsageMeta>("load_usage_meta", range);
+        if (mySeq !== loadSeq) return;
+        needRows = `${selectionKey}:${meta.row_count}:${meta.total_duration_s}:${meta.max_ended_at}` !== cachedSelectionMeta;
+      }
+      if (needRows) {
+        selectionRows = await invoke<UsageRow[]>("load_usage", range);
+        if (mySeq !== loadSeq) return;
+        const { sig, meta } = usageSignature(selectionRows, selectionKey);
+        cachedSelectionRowsSig = sig;
+        cachedSelectionMeta = meta;
+        cachedSelectionRows = selectionRows;
         selectionRowsChanged = true;
       }
-      if (mySeq !== loadSeq) return;
-      cachedSelectionKey = selectionKey;
-      cachedSelectionMeta = nextSelectionMeta;
-      cachedSelectionRows = selectionRows;
-      if (selectionRowsChanged) cachedSelectionRowsSig = usageSignature(selectionRows);
       selectionMetaCheckedAt = Date.now();
     }
   } catch (e) {
@@ -1289,6 +1298,32 @@ function stopPageFlip() {
   pageGhost = null;
 }
 
+// 长列表的离场层只复制可见行。行高不一致或有搜索过滤时走完整快照。
+function clonePageLayer(live: HTMLElement) {
+  const list = live.querySelector<HTMLElement>(".list");
+  const card = list?.parentElement;
+  if (!list || !card || card.parentElement !== live || list.childElementCount < 40 ||
+      appFilter.trim() || state.activeDetail || !list.clientHeight) return live.cloneNode(true) as HTMLElement;
+  const height = list.firstElementChild?.getBoundingClientRect().height;
+  if (!height) return live.cloneNode(true) as HTMLElement;
+  const first = Math.max(0, Math.floor(list.scrollTop / height) - 1);
+  const end = Math.min(list.childElementCount, Math.ceil((list.scrollTop + list.clientHeight) / height) + 1);
+  const copy = list.cloneNode(false) as HTMLElement;
+  const spacer = (count: number) => {
+    const el = document.createElement("div");
+    el.style.height = `${count * height}px`;
+    copy.append(el);
+  };
+  spacer(first);
+  for (let i = first; i < end; i++) copy.append(list.children[i].cloneNode(true));
+  spacer(list.childElementCount - end);
+  const panel = card.cloneNode(false);
+  for (const child of card.children) panel.appendChild(child === list ? copy : child.cloneNode(true));
+  const layer = live.cloneNode(false) as HTMLElement;
+  for (const child of live.children) layer.append(child === card ? panel : child.cloneNode(true));
+  return layer;
+}
+
 /** 把当前这一屏按原位置复制一份盖住（同宽同高），当作翻页时离开的那一半。 */
 function snapshotPages(): HTMLElement | null {
   const live = document.getElementById("pages");
@@ -1296,7 +1331,7 @@ function snapshotPages(): HTMLElement | null {
   if (!live || !app) return null;
   const box = live.getBoundingClientRect();
   const host = app.getBoundingClientRect();
-  const ghost = live.cloneNode(true) as HTMLElement;
+  const ghost = clonePageLayer(live);
   ghost.removeAttribute("id");
   ghost.classList.add("pages-ghost");
   ghost.style.left = `${box.left - host.left}px`;
@@ -1305,6 +1340,7 @@ function snapshotPages(): HTMLElement | null {
   ghost.style.height = `${box.height}px`;
   ghost.inert = true;
   const copyList = ghost.querySelector<HTMLElement>(".list");
+  copyList?.classList.add("no-anim"); // 快照不重播首屏行入场动画
   const scroll = live.querySelector(".list")?.scrollTop ?? 0;
   app.appendChild(ghost);
   if (copyList && scroll) copyList.scrollTop = scroll;

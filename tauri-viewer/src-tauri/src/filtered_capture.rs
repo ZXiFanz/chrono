@@ -13,7 +13,7 @@ use windows::{
     UI::WindowId,
     Win32::{Foundation::{HMODULE, HWND, LPARAM}, Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE,
         Direct3D11::*, Dxgi::{IDXGIDevice, IDXGIAdapter}, Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO, MonitorFromWindow, MONITOR_DEFAULTTONEAREST}},
-        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindow},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible},
         System::WinRT::{Graphics::Capture::IGraphicsCaptureItemInterop,
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
             RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED}},
@@ -189,7 +189,9 @@ impl Stream {
         self.0.painted.fetch_add(painted, Relaxed);
         self.0.paint_gap.fetch_max(paint_gap, Relaxed);
         if !latencies.is_empty() {
-            self.0.paint_latencies.lock().unwrap().extend(latencies);
+            let mut samples = self.0.paint_latencies.lock().unwrap();
+            let remaining = 1024usize.saturating_sub(samples.len());
+            samples.extend(latencies.into_iter().take(remaining));
         }
     }
 
@@ -225,6 +227,20 @@ impl Stream {
     }
 }
 
+// 仅跳过逐字节相同的画面。低频重发可恢复被页面切换丢弃的最后一帧。
+fn should_send(previous: &[u8], current: &[u8], elapsed: Duration) -> bool {
+    elapsed >= Duration::from_millis(500) || previous != current
+}
+
+#[test]
+fn glass_repeats_only_for_recovery() {
+    let tick = Duration::from_millis(16);
+    assert!(should_send(&[], &[1, 2], tick));
+    assert!(!should_send(&[1, 2], &[1, 2], tick));
+    assert!(should_send(&[1, 2], &[1, 3], tick));
+    assert!(should_send(&[1, 2], &[1, 2], Duration::from_millis(500)));
+}
+
 fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
     let _apartment = Apartment::enter()?;
     let mut device = None;
@@ -243,11 +259,11 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
     // CHRONO_GLASS_LOOP=event 用 FrameArrived 唤醒；默认 timer 保留旧节奏做对照。
     let event_mode = std::env::var("CHRONO_GLASS_LOOP").map(|v| v == "event").unwrap_or(true);
     let mut pixels = Vec::new();
-    // 探针用的分阶段耗时：GPU（含 CPU 回读）与压缩各占多少
+    let mut previous = Vec::new();
+    let mut repeated = 0usize;
+    // 探针用的分阶段耗时：GPU（含 CPU 回读）和重复帧数量
     let mut gpu_us_total = 0u64;
     let mut gpu_us_peak = 0u64;
-    let mut zip_us_total = 0u64;
-    let mut zip_us_peak = 0u64;
     let mut timed_frames = 0u64;
     // 抓屏延迟：WGC 交付的这帧，距离它被系统合成已经过去多久
     let mut cap_age_sum_ms = 0u64;
@@ -256,7 +272,7 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
     let mut cap_err: u32 = 0;
     while !shared.stop.load(Relaxed) && unsafe { IsWindow(Some(hwnd)).as_bool() } {
         // WebView 在最小化时不一定报告 hidden。释放捕获会话，恢复时重新绑定屏幕。
-        if unsafe { IsIconic(hwnd).as_bool() } {
+        if unsafe { IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() } {
             thread::sleep(Duration::from_millis(80));
             continue;
         }
@@ -265,18 +281,20 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
         let header = [bounds[0], bounds[1], bounds[2] / div as i32, bounds[3] / div as i32];
         let mut windows = own_windows(hwnd)?;
         let mut iteration = set_filter(&capture.session, &windows)?;
+        previous.clear();
+        let mut last_sent = Instant::now();
         capture.session.StartCapture()?;
         // 事件驱动：帧一到就醒，不用按固定节奏空转（定时轮询平均多等半拍）。
-        let (frame_tx, frame_rx) = std::sync::mpsc::channel::<()>();
+        let (frame_tx, frame_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let _frame_token = capture.pool.FrameArrived(&windows::Foundation::TypedEventHandler::new(
-            move |_, _| { let _ = frame_tx.send(()); Ok(()) }))?;
+            move |_, _| { let _ = frame_tx.try_send(()); Ok(()) }))?;
         let mut next_check = Instant::now();
         let mut next_frame = next_check;
         while !shared.stop.load(Relaxed) {
             let now = Instant::now();
             if now >= next_check {
                 if !unsafe { IsWindow(Some(hwnd)).as_bool() } { return Ok(()); }
-                if unsafe { IsIconic(hwnd).as_bool() }
+                if unsafe { IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() }
                     || monitor != unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
                     || monitor_bounds(monitor)? != bounds {
                     *shared.latest.lock().unwrap() = None;
@@ -286,6 +304,7 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                 if current != windows {
                     iteration = set_filter(&capture.session, &current)?;
                     windows = current;
+                    previous.clear();
                     *shared.latest.lock().unwrap() = None;
                 }
                 next_check = now + Duration::from_millis(200);
@@ -321,25 +340,25 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                     let t_gpu = Instant::now();
                     gpu.frame(&context, &texture, &mut pixels)?;
                     let gpu_us = t_gpu.elapsed().as_micros() as u64;
-                    let t_zip = Instant::now();
-                    // 不再 zlib：解压在前端要走 DecompressionStream + 等下个 rAF，等于白送 10~20ms。
-                    let compressed = &pixels;
-                    let zip_us = t_zip.elapsed().as_micros() as u64;
                     gpu_us_total += gpu_us;
-                    zip_us_total += zip_us;
                     gpu_us_peak = gpu_us_peak.max(gpu_us);
-                    zip_us_peak = zip_us_peak.max(zip_us);
                     timed_frames += 1;
-                    let mut packet = Vec::with_capacity(28 + compressed.len());
-                    for value in header { packet.extend_from_slice(&value.to_le_bytes()); }
-                    frame_number += 1;
-                    packet.extend_from_slice(&frame_number.to_le_bytes());
-                    packet.extend_from_slice(&captured_at.to_le_bytes());
-                    packet.extend_from_slice(compressed);
-                    *shared.produced_at.lock().unwrap() = Some(Instant::now());
-                    *shared.latest.lock().unwrap() = Some(packet);
-                    shared.new_frame.notify_one();
-                    produced += 1;
+                    if should_send(&previous, &pixels, last_sent.elapsed()) {
+                        let mut packet = Vec::with_capacity(28 + pixels.len());
+                        for value in header { packet.extend_from_slice(&value.to_le_bytes()); }
+                        frame_number += 1;
+                        packet.extend_from_slice(&frame_number.to_le_bytes());
+                        packet.extend_from_slice(&captured_at.to_le_bytes());
+                        packet.extend_from_slice(&pixels);
+                        *shared.produced_at.lock().unwrap() = Some(Instant::now());
+                        *shared.latest.lock().unwrap() = Some(packet);
+                        shared.new_frame.notify_one();
+                        produced += 1;
+                        std::mem::swap(&mut previous, &mut pixels);
+                        last_sent = Instant::now();
+                    } else {
+                        repeated += 1;
+                    }
                 }
             }
             if trace.is_some() && report.elapsed() >= Duration::from_secs(1) {
@@ -353,11 +372,11 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                 let mut latencies = std::mem::take(&mut *shared.paint_latencies.lock().unwrap());
                 latencies.sort_unstable();
                 let percentile = |percent: usize| latencies.get((latencies.len() * percent).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0) as f64 / 1000.0;
-                let _ = writeln!(trace.as_mut().unwrap(), "{:.3}s, produced={produced}, delivered={delivered}, painted={painted}, peak_gap_ms={peak_gap_ms:.1}, age_avg_ms={age_avg_ms:.1}, age_max_ms={age_max_ms:.1}, cap_age_avg_ms={}, cap_age_max_ms={}, cap_err=0x{:X}, gpu_avg_us={}, gpu_peak_us={gpu_us_peak}, zip_avg_us={}, zip_peak_us={zip_us_peak}, hwnd={:?}",
-                    report.elapsed().as_secs_f64(), cap_age_sum_ms / cap_age_n.max(1), cap_age_peak_ms, cap_err, gpu_us_total / n, zip_us_total / n, hwnd.0);
+                let _ = writeln!(trace.as_mut().unwrap(), "{:.3}s, produced={produced}, delivered={delivered}, painted={painted}, peak_gap_ms={peak_gap_ms:.1}, age_avg_ms={age_avg_ms:.1}, age_max_ms={age_max_ms:.1}, cap_age_avg_ms={}, cap_age_max_ms={}, cap_err=0x{:X}, gpu_avg_us={}, gpu_peak_us={gpu_us_peak}, repeated={repeated}, hwnd={:?}",
+                    report.elapsed().as_secs_f64(), cap_age_sum_ms / cap_age_n.max(1), cap_age_peak_ms, cap_err, gpu_us_total / n, hwnd.0);
                 let _ = writeln!(trace.as_mut().unwrap(), "capture_to_canvas n={}, p50_ms={:.2}, p95_ms={:.2}, max_ms={:.2}", latencies.len(), percentile(50), percentile(95), percentile(100));
                 produced = 0;
-                gpu_us_total = 0; gpu_us_peak = 0; zip_us_total = 0; zip_us_peak = 0; timed_frames = 0;
+                gpu_us_total = 0; gpu_us_peak = 0; repeated = 0; timed_frames = 0;
                 cap_age_sum_ms = 0; cap_age_peak_ms = 0; cap_age_n = 0; cap_err = 0;
                 report = Instant::now();
             }

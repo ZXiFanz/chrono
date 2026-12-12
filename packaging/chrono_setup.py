@@ -22,7 +22,7 @@ TRACKER = 'chrono-tracker.exe'
 VIEWER = 'chrono-viewer.exe'
 CONFIG = 'chrono_config.json'
 APP_KEY = r'Software\Chrono'
-VERSION = 'v0.1.3'
+VERSION = 'v0.1.4'
 
 
 # ---------------------------------------------------------------- 配色与尺寸

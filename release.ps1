@@ -6,13 +6,16 @@ $version=(Get-Content tauri-viewer/src-tauri/tauri.conf.json -Raw | ConvertFrom-
 if ($version -ne ($Name -split '-')[0]) { throw 'Version mismatch' }
 if (git status --porcelain) { throw 'Commit reviewed source before packaging.' }
 $rev=git rev-parse HEAD
+New-Item -ItemType Directory -Force ../Chrono-releases | Out-Null
 $out=Join-Path (Resolve-Path ../Chrono-releases) $Name
 if (Test-Path $out) { throw 'Release already exists. Use a new name.' }
 New-Item -ItemType Directory $out | Out-Null
 pwsh -NoProfile -File ./check.ps1 *> "$out/check.log"
-$deps=(Resolve-Path ../chrono-work/python-deps).Path
+$deps="$PSScriptRoot/../chrono-work/python-deps"
+if (Test-Path $deps) {
 $env:PYTHONPATH="$deps;$deps\win32;$deps\win32\lib;$deps\Pythonwin"
 $env:PATH="$deps\pywin32_system32;$env:PATH"
+}
 $env:PYINSTALLER_CONFIG_DIR="$PSScriptRoot\temp\pyinstaller"
 $env:PYTHONUTF8='1'
 ./package_release.ps1 -Build -Out "$out/portable" *> "$out/build.log"

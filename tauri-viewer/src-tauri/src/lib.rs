@@ -280,6 +280,29 @@ mod usage_tests {
     use super::*;
 
     #[test]
+    fn large_history_matches_day_week_month() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE usage_log(process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
+             WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<199999)
+             INSERT INTO usage_log SELECT printf('app%d', i%200),
+             strftime('%Y-%m-%dT%H:%M:%S','2025-01-01',(i*60)||' seconds'),
+             strftime('%Y-%m-%dT%H:%M:%S','2025-01-01',((i+1)*60)||' seconds'),60 FROM seq;
+             CREATE INDEX idx_usage_started ON usage_log(started_at);
+             CREATE INDEX idx_usage_ended ON usage_log(ended_at);
+             CREATE INDEX idx_usage_legacy ON usage_log(started_at) WHERE ended_at<=started_at AND duration_s>0;"
+        ).unwrap();
+        let totals = usage_totals(&db,
+            ("2025-04-25T00:00:00","2025-04-26T00:00:00"),
+            ("2025-04-21T00:00:00","2025-04-28T00:00:00"),
+            ("2025-04-01T00:00:00","2025-05-01T00:00:00")).unwrap();
+        assert_eq!(totals.month.len(), 200);
+        assert_eq!(totals.day.values().sum::<f64>(), 86400.0);
+        assert_eq!(totals.week.values().sum::<f64>(), 7.0 * 86400.0);
+        assert_eq!(totals.month.values().sum::<f64>(), 30.0 * 86400.0);
+    }
+
+    #[test]
     fn finds_legacy_and_long_rows_at_date_boundary() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
