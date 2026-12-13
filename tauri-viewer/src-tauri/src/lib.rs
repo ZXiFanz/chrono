@@ -1,32 +1,12 @@
 mod capture;
+mod health;
+mod resources;
+mod usage;
 mod filtered_capture;
 mod gpu_glass;
 
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-
-#[derive(Serialize)]
-struct UsageRow {
-    process_name: String,
-    started_at: String,
-    ended_at: String,
-    duration_s: i64,
-}
-
-#[derive(Serialize)]
-struct UsageMeta {
-    row_count: i64,
-    total_duration_s: i64,
-    max_ended_at: String,
-}
-
-#[derive(Serialize)]
-struct UsageSummaries {
-    day: HashMap<String, f64>,
-    week: HashMap<String, f64>,
-    month: HashMap<String, f64>,
-}
 
 #[derive(Serialize, Deserialize, Default)]
 struct Config {
@@ -40,29 +20,84 @@ struct Config {
     game_hints: Vec<String>,
 }
 
+// 启动时固定数据来源。外部文件被移动或删除后，查看器不能静默切回安装目录。
+struct DatabaseSource {
+    path: std::path::PathBuf,
+    external: bool,
+}
+
+impl DatabaseSource {
+    fn select(local: std::path::PathBuf, selected: Option<std::path::PathBuf>) -> Self {
+        if let Some(path) = selected {
+            // Windows 短目录名、长路径前缀和文件名大小写都可能不同。
+            // 同时核对父目录、文件名和最终目标，不能把其他位置的同名链接当成本地库。
+            let same_local = || {
+                let same_name = path.file_name()?.eq_ignore_ascii_case(local.file_name()?);
+                Some(same_name
+                    && path.parent()?.canonicalize().ok()? == local.parent()?.canonicalize().ok()?
+                    && path.canonicalize().ok()? == local.canonicalize().ok()?)
+            };
+            if path != local && same_local() != Some(true) {
+                return Self { path, external: true };
+            }
+        }
+        Self { path: local, external: false }
+    }
+
+    fn require_local(&self) -> Result<(), String> {
+        if self.external {
+            Err("当前查看的是外部数据库，仅支持只读浏览。".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn database_source() -> Result<&'static DatabaseSource, String> {
+    static SOURCE: std::sync::OnceLock<Result<DatabaseSource, String>> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        let local = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("chrono.db");
+        let selected = std::env::var_os("CHRONO_DB")
+            .filter(|value| !value.is_empty())
+            .map(std::path::absolute)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        #[cfg(debug_assertions)]
+        let selected = selected.or_else(|| {
+            let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../chrono.db");
+            dev.is_file().then_some(dev)
+        });
+        Ok(DatabaseSource::select(local, selected))
+    }).as_ref().map_err(Clone::clone)
+}
+
 fn db_path() -> Result<String, String> {
-    if let Ok(path) = std::env::var("CHRONO_DB") {
-        if std::path::Path::new(&path).exists() {
-            return Ok(path);
-        }
+    Ok(database_source()?.path.to_string_lossy().into_owned())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn existing_local_database_alias_keeps_install_path() {
+    let local = std::env::temp_dir().join(format!("chrono-alias-{}.db", std::process::id()));
+    std::fs::File::create_new(&local).unwrap();
+    let upper = local.with_file_name(local.file_name().unwrap().to_ascii_uppercase());
+    for alias in [upper, local.canonicalize().unwrap()] {
+        let selected = DatabaseSource::select(local.clone(), Some(alias));
+        assert!(!selected.external);
+        assert_eq!(selected.path, local);
     }
-    // 仅开发编译（debug）时优先用仓库里的开发库；release 一律回 exe 同目录，
-    // 避免分发版误读这台机器上硬编码的开发库。
-    #[cfg(debug_assertions)]
-    {
-        let dev_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("chrono.db");
-        if dev_path.exists() {
-            return Ok(dev_path.to_string_lossy().to_string());
-        }
-    }
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .ok_or_else(|| "无法定位程序目录".to_string())?;
-    Ok(exe_dir.join("chrono.db").to_string_lossy().to_string())
+    std::fs::remove_file(local).unwrap();
+}
+
+#[test]
+fn external_database_stays_read_only_even_if_missing() {
+    let local = std::path::PathBuf::from(r"D:\app\chrono.db");
+    let external = std::path::PathBuf::from(r"D:\other\missing.db");
+    assert!(DatabaseSource::select(local.clone(), None).require_local().is_ok());
+    assert!(DatabaseSource::select(local.clone(), Some(local.clone())).require_local().is_ok());
+    let selected = DatabaseSource::select(local, Some(external.clone()));
+    assert_eq!(selected.path, external);
+    assert!(selected.require_local().is_err());
 }
 
 fn config_path() -> Result<std::path::PathBuf, String> {
@@ -100,287 +135,6 @@ fn read_config() -> Config {
 #[tauri::command(async)]
 fn get_config() -> Config {
     read_config()
-}
-
-#[tauri::command(async)]
-fn load_usage(start: String, end: String) -> Result<Vec<UsageRow>, String> {
-    let conn = open_usage_db()?;
-    let matching = matching_usage_sql(&conn, &start, &end).map_err(|e| e.to_string())?;
-    let mut stmt = conn
-        .prepare(&format!(
-            "{matching} SELECT process_name, started_at, ended_at, duration_s
-             FROM matching_rows ORDER BY started_at"
-        ))
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([&start, &end], |row| {
-            Ok(UsageRow {
-                process_name: row.get(0)?,
-                started_at: row.get(1)?,
-                ended_at: row.get(2)?,
-                duration_s: row.get(3)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(rows)
-}
-
-fn open_usage_db() -> Result<Connection, String> {
-    open_usage_db_at(std::path::Path::new(&db_path()?))
-}
-
-fn open_usage_db_at(path: &std::path::Path) -> Result<Connection, String> {
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| {
-            // 只在打开失败时区分主动暂停和首次安装，不增加正常刷新的文件查询。
-            if matches!(path.try_exists(), Ok(false))
-                && !recording_enabled(&path.with_file_name("chrono_config.json"))
-            {
-                "PAUSED_NO_DATABASE".to_string()
-            } else {
-                e.to_string()
-            }
-        })?;
-    conn.busy_timeout(std::time::Duration::from_millis(3000))
-        .map_err(|e| e.to_string())?;
-    Ok(conn)
-}
-
-fn usage_index_hint(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<&'static str> {
-    let has_indexes: bool = conn.query_row(
-        "SELECT COUNT(*) = 2 FROM sqlite_schema
-         WHERE type = 'index' AND tbl_name = 'usage_log'
-         AND name IN ('idx_usage_started', 'idx_usage_ended')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_indexes {
-        return Ok("");
-    }
-    // 两个不等式各只能约束一侧索引。选择靠近查询窗口的一端，避免为保持排序而遍历大半张表。
-    let nearer_end: bool = conn.query_row(
-        "SELECT COALESCE(julianday(?1) - julianday((SELECT MIN(started_at) FROM usage_log))
-                         >= julianday((SELECT MAX(ended_at) FROM usage_log)) - julianday(?2), 0)",
-        [start, end],
-        |row| row.get(0),
-    )?;
-    Ok(if nearer_end {
-        " INDEXED BY idx_usage_ended"
-    } else {
-        " INDEXED BY idx_usage_started"
-    })
-}
-
-fn matching_usage_sql(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<String> {
-    let index = usage_index_hint(conn, start, end)?;
-    // 旧版本可能写下零跨度但时长为正的行。补回有效末端，使恰好跨日期边界的行也能显示。
-    Ok(format!(
-        "WITH matching_rows AS (
-            SELECT process_name, started_at, ended_at, duration_s FROM usage_log{index}
-            WHERE ended_at > ?1 AND started_at < ?2 AND ended_at > started_at
-            UNION ALL
-            SELECT process_name, started_at,
-                   strftime('%Y-%m-%dT%H:%M:%S', started_at, '+' || duration_s || ' seconds'), duration_s
-            FROM usage_log
-            WHERE ended_at <= started_at AND duration_s > 0 AND started_at < ?2
-            AND strftime('%Y-%m-%dT%H:%M:%S', started_at, '+' || duration_s || ' seconds') > ?1
-        )"
-    ))
-}
-
-#[tauri::command(async)]
-fn load_usage_meta(start: String, end: String) -> Result<UsageMeta, String> {
-    let conn = open_usage_db()?;
-    let matching = matching_usage_sql(&conn, &start, &end).map_err(|e| e.to_string())?;
-    conn.query_row(
-        &format!(
-            "{matching} SELECT COUNT(*), COALESCE(SUM(duration_s), 0), COALESCE(MAX(ended_at), '')
-             FROM matching_rows"
-        ),
-        [&start, &end],
-        |row| {
-            Ok(UsageMeta {
-                row_count: row.get(0)?,
-                total_duration_s: row.get(1)?,
-                max_ended_at: row.get(2)?,
-            })
-        },
-    )
-    .map_err(|e| e.to_string())
-}
-
-fn usage_totals(
-    conn: &Connection,
-    day: (&str, &str),
-    week: (&str, &str),
-    month: (&str, &str),
-) -> rusqlite::Result<UsageSummaries> {
-    // 本周可能跨月。只查一次覆盖三个区间的范围，完整落在区间内的行无需转换日期。
-    let start = day.0.min(week.0).min(month.0);
-    let end = day.1.max(week.1).max(month.1);
-    let matching = matching_usage_sql(conn, start, end)?;
-    let total = |lo: &str, hi: &str| {
-        format!(
-            "SUM(CASE
-                WHEN ended_at <= {lo} OR started_at >= {hi} THEN NULL
-                WHEN started_at >= {lo} AND ended_at <= {hi} THEN duration_s
-                ELSE duration_s * (MIN(julianday(ended_at), julianday({hi})) - MAX(julianday(started_at), julianday({lo})))
-                     / (julianday(ended_at) - julianday(started_at))
-            END)"
-        )
-    };
-    let mut stmt = conn.prepare(&format!(
-        "{matching}
-         SELECT process_name, {}, {}, {}
-         FROM matching_rows WHERE duration_s > 0 GROUP BY process_name",
-        total("?3", "?4"),
-        total("?5", "?6"),
-        total("?7", "?8"),
-    ))?;
-    let mut rows = stmt.query([start, end, day.0, day.1, week.0, week.1, month.0, month.1])?;
-    let mut sums = UsageSummaries {
-        day: HashMap::new(),
-        week: HashMap::new(),
-        month: HashMap::new(),
-    };
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(0)?;
-        for (col, map) in [(1, &mut sums.day), (2, &mut sums.week), (3, &mut sums.month)] {
-            if let Some(seconds) = row.get::<_, Option<f64>>(col)? {
-                map.insert(name.clone(), seconds);
-            }
-        }
-    }
-    Ok(sums)
-}
-
-#[tauri::command(async)]
-fn load_usage_summaries(
-    day_start: String,
-    day_end: String,
-    week_start: String,
-    week_end: String,
-    month_start: String,
-    month_end: String,
-) -> Result<UsageSummaries, String> {
-    let conn = open_usage_db()?;
-    usage_totals(
-        &conn,
-        (&day_start, &day_end),
-        (&week_start, &week_end),
-        (&month_start, &month_end),
-    )
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(test)]
-mod usage_tests {
-    use super::*;
-
-    #[test]
-    fn large_history_matches_day_week_month() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(
-            "CREATE TABLE usage_log(process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
-             WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<199999)
-             INSERT INTO usage_log SELECT printf('app%d', i%200),
-             strftime('%Y-%m-%dT%H:%M:%S','2025-01-01',(i*60)||' seconds'),
-             strftime('%Y-%m-%dT%H:%M:%S','2025-01-01',((i+1)*60)||' seconds'),60 FROM seq;
-             CREATE INDEX idx_usage_started ON usage_log(started_at);
-             CREATE INDEX idx_usage_ended ON usage_log(ended_at);
-             CREATE INDEX idx_usage_legacy ON usage_log(started_at) WHERE ended_at<=started_at AND duration_s>0;"
-        ).unwrap();
-        let totals = usage_totals(&db,
-            ("2025-04-25T00:00:00","2025-04-26T00:00:00"),
-            ("2025-04-21T00:00:00","2025-04-28T00:00:00"),
-            ("2025-04-01T00:00:00","2025-05-01T00:00:00")).unwrap();
-        assert_eq!(totals.month.len(), 200);
-        assert_eq!(totals.day.values().sum::<f64>(), 86400.0);
-        assert_eq!(totals.week.values().sum::<f64>(), 7.0 * 86400.0);
-        assert_eq!(totals.month.values().sum::<f64>(), 30.0 * 86400.0);
-    }
-
-    #[test]
-    fn finds_legacy_and_long_rows_at_date_boundary() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(
-            "CREATE TABLE usage_log (process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
-             INSERT INTO usage_log VALUES
-               ('long.exe', '2026-01-01T00:00:00', '2026-07-01T00:00:01', 15638401),
-               ('legacy.exe', '2026-06-30T23:59:55', '2026-06-30T23:59:55', 10),
-               ('ends-at-boundary.exe', '2026-06-30T23:59:00', '2026-07-01T00:00:00', 60);",
-        ).unwrap();
-        let start = "2026-07-01T00:00:00";
-        let end = "2026-07-02T00:00:00";
-        assert_eq!(usage_index_hint(&db, start, end).unwrap(), "");
-        db.execute_batch(
-            "CREATE INDEX idx_usage_started ON usage_log(started_at);
-             CREATE INDEX idx_usage_ended ON usage_log(ended_at);
-             CREATE INDEX idx_usage_legacy ON usage_log(started_at) WHERE ended_at <= started_at AND duration_s > 0;",
-        ).unwrap();
-        assert_eq!(usage_index_hint(&db, start, end).unwrap(), " INDEXED BY idx_usage_ended");
-        let matching = matching_usage_sql(&db, start, end).unwrap();
-        let result: String = db.query_row(
-            &format!("{matching} SELECT group_concat(process_name, ',') FROM (SELECT process_name FROM matching_rows ORDER BY started_at)"),
-            [start, end],
-            |row| row.get(0),
-        ).unwrap();
-        assert_eq!(result, "long.exe,legacy.exe");
-    }
-
-    #[test]
-    fn grouped_totals_clip_ranges_and_include_legacy_rows() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(
-            "CREATE TABLE usage_log (process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
-             INSERT INTO usage_log VALUES
-               ('long.exe', '2026-01-01T00:00:00', '2026-07-01T00:00:01', 15638401),
-               ('legacy.exe', '2026-06-30T23:59:55', '2026-06-30T23:59:55', 10),
-               ('ends-at-boundary.exe', '2026-06-30T23:59:00', '2026-07-01T00:00:00', 60);",
-        ).unwrap();
-        let totals = usage_totals(
-            &db,
-            ("2026-07-01T00:00:00", "2026-07-02T00:00:00"),
-            ("2026-06-29T00:00:00", "2026-07-06T00:00:00"),
-            ("2026-07-01T00:00:00", "2026-08-01T00:00:00"),
-        ).unwrap();
-        assert!((totals.day["long.exe"] - 1.0).abs() < 0.001);
-        assert!((totals.day["legacy.exe"] - 5.0).abs() < 0.001);
-        assert!(!totals.day.contains_key("ends-at-boundary.exe"));
-        assert_eq!(totals.month, totals.day);
-        assert_eq!(totals.week["legacy.exe"], 10.0);
-        assert_eq!(totals.week["ends-at-boundary.exe"], 60.0);
-        assert!((totals.week["long.exe"] - 172801.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn totals_keep_week_tail_beyond_month_and_prorate_partial_usage() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(
-            "CREATE TABLE usage_log (process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
-             CREATE INDEX idx_usage_started ON usage_log(started_at);
-             CREATE INDEX idx_usage_ended ON usage_log(ended_at);
-             INSERT INTO usage_log VALUES
-               ('app', '2026-07-31T23:59:00', '2026-08-01T00:01:00', 60),
-               ('app', '2026-07-01T12:00:00', '2026-07-01T12:00:10', 10),
-               ('next', '2026-08-01T12:00:00', '2026-08-01T12:00:20', 20),
-               ('zero', '2026-07-31T00:00:00', '2026-07-31T00:01:00', 0);",
-        ).unwrap();
-        let totals = usage_totals(
-            &db,
-            ("2026-07-31T00:00:00", "2026-08-01T00:00:00"),
-            ("2026-07-27T00:00:00", "2026-08-03T00:00:00"),
-            ("2026-07-01T00:00:00", "2026-08-01T00:00:00"),
-        ).unwrap();
-        assert_eq!(totals.day.len(), 1);
-        assert_eq!(totals.month.len(), 1);
-        assert!((totals.day["app"] - 30.0).abs() < 0.001);
-        assert!((totals.month["app"] - 40.0).abs() < 0.001);
-        assert_eq!(totals.week["app"], 60.0);
-        assert_eq!(totals.week["next"], 20.0);
-    }
 }
 
 /// 打开一个"弹窗窗口"：独立小窗（无边框 + 透明 + 不在任务栏 + 归属主窗）。
@@ -455,6 +209,23 @@ fn modal_open(app: tauri::AppHandle, kind: String) -> bool {
     app.get_webview_window(&format!("modal-{kind}")).is_some()
 }
 
+const RELEASE_PAGE: &str = "https://github.com/ZXiFanz/chrono/releases/latest";
+
+#[tauri::command]
+fn open_release_page() -> Result<(), String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let url = HSTRING::from(RELEASE_PAGE);
+    let result = unsafe {
+        ShellExecuteW(None, w!("open"), &url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+    };
+    if result.0 as isize <= 32 {
+        return Err("无法打开默认浏览器".into());
+    }
+    Ok(())
+}
+
 fn desktop_dir() -> Option<std::path::PathBuf> {
     let up = std::env::var("USERPROFILE").ok()?;
     let d = std::path::Path::new(&up).join("Desktop");
@@ -469,6 +240,7 @@ fn desktop_dir() -> Option<std::path::PathBuf> {
 /// 记录（chrono.db）和整个文件夹都留着 —— 想彻底删就自己删文件夹（exe 自己删不掉自己）。
 #[tauri::command(async)]
 fn uninstall_soft() -> Result<String, String> {
+    database_source()?.require_local()?;
     let mut done: Vec<String> = Vec::new();
     let tracker = tracker_exe_path()?;
     let viewer = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -520,6 +292,7 @@ fn remove_owned_shortcut(path: &std::path::Path, owner: &std::path::Path) -> Res
 /// 卸载并**连记录一起删除**：上面那些 + 删掉 chrono.db（含 -wal/-shm）和自动备份目录。
 #[tauri::command(async)]
 fn uninstall_purge() -> Result<String, String> {
+    database_source()?.require_local()?;
     let tracker = tracker_exe_path()?;
     let dir = tracker.parent().ok_or("无法定位安装目录")?;
     let db = db_path()?;
@@ -714,6 +487,7 @@ fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
 // 会卡住事件循环：实测会让"齿轮点开设置"从 0.3 秒变成 2.4 秒。
 #[tauri::command(async)]
 fn autostart_get() -> bool {
+    if !matches!(database_source(), Ok(source) if !source.external) { return false; }
     let Ok(tracker) = tracker_exe_path() else {
         return false;
     };
@@ -727,6 +501,7 @@ fn autostart_get() -> bool {
 
 #[tauri::command(async)]
 fn autostart_set(on: bool) -> Result<bool, String> {
+    database_source()?.require_local()?;
     let tracker = tracker_exe_path()?;
     if let Some(enabled) = owned_task_state(&tracker, Some(on))? {
         if !on {
@@ -789,8 +564,9 @@ fn tracker_status_for(path: &str, exists: impl Fn(&str) -> bool) -> &'static str
 
 #[tauri::command]
 fn tracker_status() -> &'static str {
-    match db_path() {
-        Ok(path) => tracker_status_for(&path, mutex_exists),
+    match database_source() {
+        Ok(source) if source.external => "external",
+        Ok(source) => tracker_status_for(&source.path.to_string_lossy(), mutex_exists),
         Err(_) => "conflict",
     }
 }
@@ -813,6 +589,7 @@ fn different_databases_and_legacy_trackers_are_not_local() {
 /// 或者把「后台记录」点成开，就用这个把它叫起来，不用让用户自己去找 exe。
 #[tauri::command(async)]
 fn tracker_start() -> Result<bool, String> {
+    database_source()?.require_local()?;
     // 旧窗口发出的自启/建库请求可能在清库后才抵达。
     #[cfg(windows)]
     let _guard = config_mutex::Guard::acquire()?;
@@ -848,6 +625,7 @@ fn tracker_start() -> Result<bool, String> {
 
 #[tauri::command(async)]
 fn recording_get() -> bool {
+    if !matches!(database_source(), Ok(source) if !source.external) { return false; }
     let Ok(path) = config_path() else {
         return false;
     };
@@ -964,6 +742,7 @@ fn edit_config(
 
 #[tauri::command(async)]
 fn recording_set(on: bool) -> Result<bool, String> {
+    database_source()?.require_local()?;
     if on && tracker_status() == "conflict" {
         return Err(OWNER_CONFLICT.into());
     }
@@ -986,6 +765,7 @@ fn config_names(config: &ConfigObject, key: &str) -> Result<Vec<String>, String>
 }
 
 fn set_game(name: String, enabled: bool) -> Result<(), String> {
+    database_source()?.require_local()?;
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         return Err("进程名为空".to_string());
@@ -1032,7 +812,7 @@ mod config_tests {
         let path = dir.join("chrono_config.json");
         let db = dir.join("chrono.db");
         assert!(super::recording_enabled(&path));
-        let first_open = super::open_usage_db_at(&db).unwrap_err();
+        let first_open = super::usage::open_usage_db_at(&db).unwrap_err();
         assert!(first_open.contains("unable to open"));
         fs::write(&db, b"test").unwrap();
         fs::write(&path, "{").unwrap();
@@ -1048,14 +828,14 @@ mod config_tests {
         super::set_recording(&path, true).unwrap();
         super::purge_records(&dir, || Ok(String::new())).unwrap();
         for _ in 0..3 {
-            assert_eq!(super::open_usage_db_at(&db).unwrap_err(), "PAUSED_NO_DATABASE");
+            assert_eq!(super::usage::open_usage_db_at(&db).unwrap_err(), "PAUSED_NO_DATABASE");
             assert!(!db.exists());
         }
         assert!(!super::recording_enabled(&path));
         assert_eq!(super::read_config_object(&path).unwrap()["other"], 42);
         super::set_recording(&path, true).unwrap();
         assert!(super::recording_enabled(&path));
-        assert_eq!(super::open_usage_db_at(&db).unwrap_err(), first_open);
+        assert_eq!(super::usage::open_usage_db_at(&db).unwrap_err(), first_open);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }
@@ -1101,6 +881,7 @@ mod config_tests {
 /// 所以只认退出码，结果去重新读配置。
 #[tauri::command(async)]
 fn rescan_games() -> Result<usize, String> {
+    database_source()?.require_local()?;
     let before = read_config().games.len();
     let exe = tracker_exe_path()?;
     if !exe.exists() {
@@ -1119,7 +900,8 @@ pub fn run() {
     if std::env::args_os().any(|arg| arg == "--verify-assets") {
         let assets = context.assets();
         let has_dashboard = assets.get(&"index.html".into()).is_some_and(|html| {
-            String::from_utf8_lossy(&html).contains("id=\"app\"")
+            let page = String::from_utf8_lossy(&html);
+            page.contains(RELEASE_PAGE) && page.contains("release-link") && page.contains("id=\"app\"")
         });
         let has_bundle = |suffix: &str| {
             assets.iter().any(|(path, _)| path.starts_with("/assets/index-") && path.ends_with(suffix))
@@ -1128,13 +910,16 @@ pub fn run() {
     }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            load_usage,
-            load_usage_meta,
-            load_usage_summaries,
+            usage::load_usage,
+            usage::load_process_usage,
+            usage::load_usage_days,
+            usage::load_usage_meta,
+            usage::load_usage_summaries,
             get_config,
             open_modal,
             close_modal,
             modal_open,
+            open_release_page,
             uninstall_soft,
             uninstall_purge,
             autostart_get,
@@ -1145,6 +930,9 @@ pub fn run() {
             game_remove,
             rescan_games,
             tracker_status,
+            health::tracker_health,
+            resources::viewer_resources,
+            capture::glass_metrics,
             tracker_start,
             db_file,
             capture::backdrop_snapshot,

@@ -2,8 +2,8 @@ param([Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Set-Location $PSScriptRoot
-$version=(Get-Content tauri-viewer/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-if ($version -ne ($Name -split '-')[0]) { throw 'Version mismatch' }
+$label = python -B tests/verify_version.py --label
+if ($LASTEXITCODE -ne 0 -or $Name -ne $label) { throw 'Version mismatch' }
 if (git status --porcelain) { throw 'Commit reviewed source before packaging.' }
 $rev=git rev-parse HEAD
 New-Item -ItemType Directory -Force ../Chrono-releases | Out-Null

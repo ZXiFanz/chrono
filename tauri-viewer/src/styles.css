@@ -144,7 +144,7 @@ html {
 
 body {
   height: 100%;
-  font-family: "Fira Sans", "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-family: "Fira Sans", "Segoe UI", "Microsoft YaHei", "Segoe UI Emoji", sans-serif;
   color: var(--ink);
   background: linear-gradient(180deg, var(--bg-grad-top) 0%, var(--page-bg) 100%);
   background-attachment: fixed;
@@ -1653,6 +1653,25 @@ body.trend-on .chart {
    别把 420px 的设置面板撑破（填上真实地址后就靠这条）。 */
 .set-state b.set-url {
   word-break: break-all;
+}
+
+/* 「关于 → 更新地址」做成可点链接：点击用系统默认浏览器打开 */
+.set-state .url-link {
+  user-select: text;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.set-state .url-link:hover {
+  color: #0f6cbd;
+}
+.set-state .url-link:focus-visible {
+  outline: 2px solid #0f6cbd;
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 
 /* 点下去到结果回来这一段：按钮自己变淡一点。

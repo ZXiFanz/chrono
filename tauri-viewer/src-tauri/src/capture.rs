@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 use std::sync::Mutex;
-use crate::filtered_capture::Stream;
+use crate::filtered_capture::{GlassMetrics, MEASURE_GLASS, Stream};
 
 static LIVE: Mutex<Option<Stream>> = Mutex::new(None);
 
@@ -163,19 +163,30 @@ pub fn backdrop_snapshot(window: tauri::Window, width_div: u32) -> Result<tauri:
     Ok(tauri::ipc::Response::new(out))
 }
 
+// 传 enabled 时切换并丢弃上一段统计，普通读取仅取走当前区间的汇总。
 #[tauri::command]
-pub fn backdrop_clock() -> (f64, bool, bool) {
+pub fn glass_metrics(enabled: Option<bool>) -> GlassMetrics {
+    if let Some(enabled) = enabled {
+        MEASURE_GLASS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+    LIVE.lock().ok().and_then(|live| live.as_ref().map(Stream::take_metrics)).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn backdrop_clock() -> (f64, bool, bool, bool) {
     (
         crate::filtered_capture::now_100ns() as f64 / 10_000.0,
         std::env::var("CHRONO_GLASS_DELIVERY").as_deref() != Ok("poll"),
         std::env::var_os("CHRONO_GLASS_PROBE").is_some(),
+        std::env::var("CHRONO_GLASS_DELIVERY").as_deref() != Ok("raf"),
     )
 }
 
 #[tauri::command]
 pub async fn backdrop_live_frame(
-    window: tauri::Window, width_div: u32, painted: usize, paint_gap_micros: usize,
-    wait_for_frame: bool, paint_latencies: Vec<u32>,
+    window: tauri::Window, width_div: u32, painted: Option<usize>, paint_gap_micros: Option<usize>,
+    wait_for_frame: bool, paint_latencies: Option<Vec<u32>>, paint_gaps: Option<Vec<u32>>,
+    paint_stages: Option<Vec<[i64; 7]>>,
 ) -> Result<tauri::ipc::Response, String> {
     let stream = {
         let mut live = LIVE.lock().map_err(|_| "无法读取背景捕获状态")?;
@@ -185,7 +196,10 @@ pub async fn backdrop_live_frame(
         }
         live.as_ref().unwrap().clone()
     };
-    stream.record_paints(painted, paint_gap_micros, paint_latencies);
+    if let Some(painted) = painted {
+        stream.record_paints(painted, paint_gap_micros.unwrap_or_default(),
+            paint_latencies.unwrap_or_default(), paint_gaps, paint_stages);
+    }
     let bytes = if wait_for_frame { stream.wait_for_frame().await? } else { stream.take()?.unwrap_or_default() };
     Ok(tauri::ipc::Response::new(bytes))
 }

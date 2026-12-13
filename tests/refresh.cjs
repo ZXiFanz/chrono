@@ -47,7 +47,26 @@ window.addEventListener('load', () => {
     if(q('#chart').innerHTML===oldChartHtml) throw new Error('chart did not update after historical data changed');
     if(window.selectedRowsLoads()===selectedLoadsBefore) throw new Error('changed historical rows were not reloaded');
     if(!q('#list .row-detail')) throw new Error('expanded details were not restored after historical data changed');
-    status.textContent='PASS 60 simulated seconds: summary advanced; unchanged history was not queried or redrawn; historical edits refreshed list/chart and restored expanded detail';
+    const pill=q('#rec-pill');
+    const checkPill=async(health,live,on=true,owner='local')=>{
+      const before=pill.textContent;
+      Object.assign(window.tracker,{health,on,owner});
+      await wait(()=>pill.textContent!==before,6500);
+      if(pill.classList.contains('live')!==live || !pill.textContent.trim())
+        throw new Error('wrong recording indicator: '+JSON.stringify(window.tracker)+' '+pill.textContent);
+      return pill.textContent;
+    };
+    const healthy=pill.textContent;
+    if(!pill.classList.contains('live') || !healthy.includes('正在记录中'))throw new Error('expected healthy tracker');
+    const warnings=new Set();
+    for(const health of ['starting','database_error','sample_error','stale','unknown'])
+      warnings.add(await checkPill(health,false));
+    if(warnings.size!==5)throw new Error('tracker states need distinct messages');
+    if(await checkPill('healthy',true)!==healthy)throw new Error('recording indicator did not recover');
+    if(!(await checkPill('healthy',false,false)).includes('暂停'))throw new Error('pause should override healthy');
+    if(!(await checkPill('healthy',false,true,'conflict')).includes('冲突'))throw new Error('conflict should override healthy');
+    if(!(await checkPill('healthy',false,false,'external')).includes('只读') || !pill.disabled)throw new Error('external db should be read only');
+    status.textContent='PASS tracker health and recovery; 60 simulated seconds: summary advanced; unchanged history was not queried or redrawn; historical edits refreshed list/chart and restored expanded detail';
   })().catch(e=>status.textContent='FAIL '+String(e)+' | '+document.body.innerText.slice(0,1600));
 });
 `;
@@ -68,12 +87,15 @@ const rows=()=>[
   peer,
   {process_name:'today.exe',started_at:iso(0,8),ended_at:iso(0,9),duration_s:1200+ticks},
 ];
+window.tracker={on:true,owner:'local',health:'healthy'};
 window.__TAURI_INTERNALS__={
   metadata:{currentWindow:{label:'main'},currentWebview:{windowLabel:'main',label:'main'}},
   transformCallback:()=>1,
   invoke:async(command,args)=>{
     if(command==='get_config')return{friendly:{},hidden:[],games:[]};
-    if(command==='recording_get')return true;
+    if(command==='recording_get')return window.tracker.on;
+    if(command==='tracker_status')return window.tracker.owner;
+    if(command==='tracker_health')return window.tracker.health;
     if(command==='recording_set')return true;
     if(command==='load_usage_meta'){
       if(args.start===iso(-1,0))return{row_count:2,total_duration_s:historyDuration+peer.duration_s,max_ended_at:peer.ended_at};
@@ -113,7 +135,7 @@ const server=createServer((req,res)=>{
 });
 server.listen(0,'127.0.0.1',()=>{
   const profile=require('node:fs').mkdtempSync(path.resolve('../../Chrono-releases/edge-'));
-  const proc=spawn(browser,['--headless','--disable-gpu','--no-first-run','--user-data-dir='+profile,'--virtual-time-budget=70000','--dump-dom','http://127.0.0.1:'+server.address().port],{windowsHide:true});
+  const proc=spawn(browser,['--headless','--disable-gpu','--no-first-run','--user-data-dir='+profile,'--virtual-time-budget=120000','--dump-dom','http://127.0.0.1:'+server.address().port],{windowsHide:true});
   let dom='';
   const life=setTimeout(()=>proc.kill(),30000);
   proc.stdout.on('data',c=>dom+=c);

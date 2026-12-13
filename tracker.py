@@ -3,14 +3,13 @@ chrono tracker — 后台窗口使用记录器
 按配置采样前台进程，写入 SQLite。
 """
 
+import mmap
 import sqlite3
 import time
 import logging
 import os
 import sys
-import tempfile
 import ctypes
-from contextlib import closing
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -22,6 +21,7 @@ import psutil
 from common import CONFIG, edit_config, reload_config_if_changed
 import gamedetect
 from session_watch import SessionWatch
+from tracker_backup import BACKUP_RETRY_SECONDS, BackupWorker, backup_database, backup_due
 from mei_cleanup import cleanup_stale_mei, mark_own_mei
 
 if getattr(sys, 'frozen', False):
@@ -35,12 +35,10 @@ LOG_PATH = os.path.join(BASE_DIR, "tracker.log")
 # 调到 1 就是秒级精度，代价是每秒写一次库，WAL 写入更频繁。
 POLL_INTERVAL = CONFIG["poll_interval"]
 RETENTION_DAYS = 730  # 历史保留 2 年，启动时清理更早的记录，控制表体积
-BACKUP_DIR = os.path.join(BASE_DIR, "_backup_db_auto")  # 自动快照目录（_backup_* 已被 gitignore）
-BACKUP_KEEP = 7  # 保留最近 7 份每日快照
+BACKUP_DIR = Path(BASE_DIR) / "_backup_db_auto"
 
 # WAL checkpoint 的间隔按时间计算，避免随 poll_interval 漂移。
 CHECKPOINT_EVERY_SECONDS = 600
-BACKUP_RETRY_SECONDS = 60
 
 # 与 viewer 共用同一份排除名单（chrono_config.json，含 wscript.exe / viewer / tracker）
 EXCLUDED_PROCESSES = set(CONFIG["hidden"])
@@ -67,6 +65,8 @@ class TrackerState:
     def __init__(self, last_row=None, legacy_end=None):
         self.last_row = last_row
         self.legacy_end = legacy_end
+        # 上次观察到的应用负责下一段时长，可能不同于最近写入的行。
+        self.active_process = None
         self.detached = False
 
 
@@ -182,55 +182,17 @@ def prune_old_rows(conn):
         logging.info(f"清理超过 {RETENTION_DAYS} 天的历史记录 {cur.rowcount} 行")
 
 
-def _valid_snapshot(path):
-    if not path.exists():
-        return False
-    try:
-        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn:
-            schema = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_log'"
-            ).fetchone()
-            return bool(schema and conn.execute("PRAGMA quick_check(1)").fetchone() == ("ok",))
-    except sqlite3.DatabaseError as exc:
-        if getattr(exc, "sqlite_errorcode", 0) & 0xff not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
-            raise
-        return False
-
-
-def backup_database(db_path, backup_dir, keep=BACKUP_KEEP, stamp=None):
-    """先完成一致性快照再发布，保留最近 keep 份。当天已有有效快照时返回 None。"""
-    backup_dir = Path(backup_dir)
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = stamp or datetime.now().strftime("%Y%m%d")
-    dst_path = backup_dir / f"chrono-{stamp}.db"
-    created = None
-    if not _valid_snapshot(dst_path):
-        with tempfile.NamedTemporaryFile(dir=backup_dir, prefix=".chrono-", suffix=".tmp", delete=False) as f:
-            temp_path = Path(f.name)
-        try:
-            source_uri = Path(db_path).absolute().as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(source_uri, uri=True, timeout=10)) as src:
-                with closing(sqlite3.connect(temp_path, timeout=10)) as dst:
-                    src.backup(dst)
-            temp_path.replace(dst_path)
-            created = str(dst_path)
-        finally:
-            temp_path.unlink(missing_ok=True)
-    for old in sorted(backup_dir.glob("chrono-*.db"))[:-keep]:
-        old.unlink()
-        logging.info("删除旧备份 %s", old.name)
-    return created
-
-
-def maybe_backup(now, last_backup_date, retry_after):
-    if now.date() == last_backup_date or time.monotonic() < retry_after:
+def maybe_backup(now, last_backup_date, retry_after, stop=None):
+    if not backup_due(now, last_backup_date, retry_after):
         return last_backup_date, retry_after
     try:
-        path = backup_database(DB_PATH, BACKUP_DIR, stamp=now.strftime("%Y%m%d"))
+        path = backup_database(DB_PATH, BACKUP_DIR, stamp=now.strftime("%Y%m%d"), stop=stop)
         if path:
             logging.info("已备份数据库到 %s", os.path.basename(path))
         return now.date(), 0.0
     except (OSError, sqlite3.Error) as exc:
+        if stop is not None and stop.is_set():
+            return last_backup_date, retry_after
         logging.warning("每日备份失败，%d 秒后重试: %s", BACKUP_RETRY_SECONDS, exc)
         return last_backup_date, time.monotonic() + BACKUP_RETRY_SECONDS
 
@@ -269,6 +231,12 @@ def finalize_current_row(conn, now_ts, now_dt, idle_secs=0, state=None):
             return
         end_ts = (now_dt - timedelta(seconds=int(idle_secs))).strftime("%Y-%m-%dT%H:%M:%S")
         if end_ts <= _row_ended_at(row):
+            return
+        if state.active_process and state.active_process != _row_process(row):
+            # 刚切换后便暂停或进入无前台状态，不能把新应用的尾段续到旧行。
+            end = datetime.fromisoformat(end_ts)
+            record_usage(conn, state.active_process, None, end_ts, end,
+                         _duration_seconds(_row_ended_at(row), end_ts), state)
             return
         duration = _duration_seconds(_row_started_at(row), end_ts)
         with conn:
@@ -375,6 +343,27 @@ def owner_mutex_name(path):
     return f"Local\\ChronoTracker-{key:016x}"
 
 
+# 与 health.rs 共享一个对齐的 64 位字。低 8 位为状态，其余为开机毫秒截止时间。
+STARTING, HEALTHY, DATABASE_ERROR, SAMPLE_ERROR = 1, 2, 3, 4
+
+
+class TrackerHealth:
+    def __init__(self, path):
+        self.mapping = None
+        try:
+            self.mapping = mmap.mmap(-1, 8, tagname=owner_mutex_name(path) + "-health-v1")
+            self.publish(STARTING)
+        except (OSError, ValueError):
+            logging.exception("无法创建后台状态通道，继续采集")
+
+    def publish(self, status):
+        if self.mapping is None:
+            return
+        timeout = max(15, POLL_INTERVAL * 3) if status == HEALTHY else max(120, POLL_INTERVAL * 3)
+        deadline = _kernel32.GetTickCount64() + timeout * 1000
+        ctypes.c_uint64.from_buffer(self.mapping).value = (deadline << 8) | status
+
+
 def ensure_single_instance():
     """防止两个 tracker 同时写入同一份数据库。"""
     global _MUTEX_HANDLE, _OWNER_HANDLE
@@ -409,7 +398,13 @@ def sleep_watch(seconds, watch=None, generation=None):
         remain = deadline - time.monotonic()
         if remain <= 0:
             return
-        time.sleep(min(0.25, remain))
+        timeout = min(0.25, remain)
+        if watch is not None and recording:
+            if watch.foreground_changed.wait(timeout):
+                watch.foreground_changed.clear()
+                return
+        else:
+            time.sleep(timeout)
         changed = reload_config_if_changed()
         if changed or CONFIG.get("recording", True) != recording:
             return
@@ -480,14 +475,21 @@ def sample_activity(conn, state, now_dt, last_poll_dt, watch, generation):
     process_name, _ = get_foreground_info()
     low = (process_name or "").lower()
     # 查询前台期间也可能收到锁屏或电源事件。
-    if watch.snapshot() != (False, generation) or low in LOCK_PROCESSES or low in EXCLUDED_PROCESSES:
+    if watch.snapshot() != (False, generation) or low in LOCK_PROCESSES:
         state.detached = True
         return False
     now_ts = now_dt.isoformat(timespec="seconds")
-    if not process_name:
+    if not process_name or low in EXCLUDED_PROCESSES:
         handle_no_foreground(conn, now_ts, now_dt, idle_secs, state)
         return False
-    record_usage(conn, process_name, None, now_ts, now_dt, interval, state)
+    # 切换触发时先结清上一拍的应用。即使同秒没有新增时长，也要更新下段归属。
+    owner = process_name if state.detached else state.active_process or process_name
+    # 同秒切入排除窗口再回来，已结清到本秒，不必再丢掉恢复后的整个轮询周期。
+    if (state.detached and state.last_row and last_poll_dt and now_dt >= last_poll_dt
+            and now_ts == last_poll_dt.isoformat(timespec="seconds") == _row_ended_at(state.last_row)):
+        state.detached = False
+    record_usage(conn, owner, None, now_ts, now_dt, interval, state)
+    state.active_process = process_name
     return True
 
 
@@ -496,6 +498,7 @@ def main():
     if not ensure_single_instance():
         logging.info("已有 tracker 实例在运行，本次启动退出")
         return
+    health = TrackerHealth(DB_PATH)
     logging.info("=== Chrono Tracker 启动 ===")
     logging.info("轮询间隔: %ds", POLL_INTERVAL)
     own_mei = getattr(sys, '_MEIPASS', None)
@@ -515,6 +518,7 @@ def main():
             state = make_tracker_state(conn, detached=True)
             break
         except Exception as e:
+            health.publish(DATABASE_ERROR)
             logging.error(f"数据库初始化失败，60 秒后重试: {e}")
             try:
                 conn.close()
@@ -525,17 +529,18 @@ def main():
     poll_count = 0
     last_poll_dt = None
     pause_done = False  # 「后台记录」关掉后的收尾只做一次，避免反复延长当前行
-    last_backup_date = None
-    backup_retry_after = 0.0
+    backups = BackupWorker(maybe_backup)
     next_checkpoint = time.monotonic() + CHECKPOINT_EVERY_SECONDS
     err_streak = 0  # 连续轮询异常次数：连续 5 次就重开数据库连接 + 退避
     backoff_until = 0.0
     # 启动时扫一次本机游戏库（7 天内扫过就跳过）。放在建库之后：扫描要读 usage_log
     # 才能知道"哪些进程真的跑过"，空库扫了也没意义。
+    health.publish(STARTING)
     scan_result = run_game_scan()
     if scan_result:
         logging.info(f"游戏识别完成：新增 {len(scan_result[0])} 个，疑似 {len(scan_result[1])} 个")
 
+    status = STARTING
     watch = SessionWatch().start()
     generation = watch.snapshot()[1]
     try:
@@ -562,15 +567,22 @@ def main():
                         pause_done = False
                     if sample_activity(conn, state, now_dt, last_poll_dt, watch, generation):
                         poll_count += 1
+                        status = HEALTHY
+                # 空闲和锁屏仍刷新心跳，但写入失败后须等成功采样才解除报警。
+                if status in (STARTING, HEALTHY):
+                    status = HEALTHY if CONFIG.get("recording", True) else STARTING
+                health.publish(status)
                 last_poll_dt = now_dt
 
-                # 暂停录制期间仍可备份既有记录。
-                last_backup_date, backup_retry_after = maybe_backup(now_dt, last_backup_date, backup_retry_after)
+                # 暂停时也可备份。这里只调度任务，不在采样线程访问快照文件。
+                backups.schedule(now_dt)
                 if time.monotonic() >= next_checkpoint:
                     delay = CHECKPOINT_EVERY_SECONDS if checkpoint_wal(conn) else 60
                     next_checkpoint = time.monotonic() + delay
                 sleep_watch(POLL_INTERVAL, watch, generation)
             except Exception as e:
+                status = DATABASE_ERROR if isinstance(e, sqlite3.Error) else SAMPLE_ERROR
+                health.publish(status)
                 # 异常处理本身也不能成为新的崩溃点：日志/配置重载失败都要兜住
                 try:
                     logging.error(f"轮询异常: {e}", exc_info=True)
@@ -605,6 +617,7 @@ def main():
         logging.critical(f"=== Tracker 异常崩溃: {e} ===")
         raise
     finally:
+        backups.close()
         watch.close()
         conn.close()
         logging.info(f"共轮询 {poll_count} 次，数据库已关闭")

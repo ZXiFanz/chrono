@@ -4,7 +4,7 @@ const code=ts.transpile(src.slice(src.indexOf("let loadSeq ="),src.indexOf("func
 async function check(){
 let calls=[],timers=[],status=[],paused=true,reason="PAUSED_NO_DATABASE";
 function boot(){
-const ctx=vm.createContext({pendingLoads:0,hourBuckets:()=>Array(24).fill(0),dayBuckets:()=>[],RECORDING:true,dbHealTried:false,trendSeq:0,trendCache:new Map([["a",1]]),state:{view:"day",date:new Date(),rows:[1],activeDetail:"a"},rangeFor:(_,d)=>[d,new Date(+d+86400000)],toISO:d=>d.toISOString(),invoke:async k=>{calls.push(k);if(k==="load_usage_summaries")throw reason;if(k==="recording_get")return !paused;},window:{setTimeout:f=>timers.push(f)},$:()=>({classList:{toggle(){}}}),showError:m=>status.push(m)});
+const ctx=vm.createContext({performance,noteQuery:()=>{},pendingLoads:0,hourBuckets:()=>Array(24).fill(0),dayBuckets:()=>[],RECORDING:true,dbHealTried:false,trendSeq:0,trendCache:new Map([["a",1]]),state:{view:"day",date:new Date(),rows:[1],activeDetail:"a"},rangeFor:(_,d)=>[d,new Date(+d+86400000)],toISO:d=>d.toISOString(),invoke:async k=>{calls.push(k);if(k==="load_usage_summaries")throw reason;if(k==="recording_get")return !paused;},window:{setTimeout:f=>timers.push(f)},$:()=>({classList:{toggle(){}}}),showError:m=>status.push(m)});
 for(let k of ["showTodayBtn","clearTrendView","hideTip","hideError","renderStats","renderChart","renderList","formatDateLabel","formatDateSub"])ctx[k]=()=>{};
 vm.runInContext(code,ctx);return ctx;
 }

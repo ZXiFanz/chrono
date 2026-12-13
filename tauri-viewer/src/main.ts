@@ -1,3 +1,7 @@
+import { activeVT, applyTheme, initTheme, toggleTheme } from "./theme";
+import { pad, toISO, rangeFor, esc, bucketWindow, fmtDuration, fmtShort } from "./format";
+import { healthLabels, recordingState, conflictHint, type TrackerStatus } from "./recording";
+import { initDiagnostics, bindDiagnosticsSettings, syncDiagnostics, noteQuery } from "./diagnostics";
 import { invoke } from "@tauri-apps/api/core";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -15,9 +19,6 @@ import "@fontsource/fira-sans/latin-700.css";
 import "./styles.css";
 import { bindBackdropSettings, initBackdrop, isWindowMoving, noteDragStart, reloadBackdropInterval } from "./backdrop";
 import { allocate, allocateWindow, calendarMs, dailyTrend, dayBuckets, hourBuckets, prepareRows, rowTimes, trendWindow, type UsageRow, type Totals, type TrendDay } from "./stats";
-
-type TrackerStatus = "stopped" | "local" | "conflict";
-const conflictHint = "其他目录或旧版后台正在运行，请先退出该后台。";
 
 type Config = {
   friendly: Record<string, string>;
@@ -121,18 +122,7 @@ const state = {
   activeDetail: "", // 当前展开明细的应用进程名（空 = 无）
 };
 
-// ---- 深色模式 ----
-// 换了 key（原来是 "chrono-theme"）：老机器上存着的 "dark" 不再粘着，
-// 这一版默认给白色毛玻璃；用户自己点过切换按钮后就以新 key 为准。
-const THEME_KEY = "chrono-theme2"; // "dark" | "light"
-
-// View Transition 动画期间 Chromium 会屏蔽整页命中测试（连主题按钮自己都点不到），
-// 表现为"必须等它转完才能再按"。记下在飞的那次过渡，好在捕获阶段按坐标接管这一按。
-// 只需要 finished：开始新过渡时 Chromium 会自己跳过上一次，不用手动 skip。
-let activeVT: { finished: Promise<void> } | null = null;
 let fallbackPressAt = 0;
-// 弹窗窗口没在跑主窗那套（它自己不广播主题，否则会自己收自己 → 无限循环）
-let isModalWin = false;
 // 顶栏「记录状态」胶囊的重绘函数：主窗 init 时挂上；弹窗改了设置就用它刷新
 let recPillPaint: (() => void) | null = null;
 function refreshRecPill() {
@@ -144,144 +134,7 @@ let RECORDING = true;
 // 新机器上第一次跑（文件夹里还没 chrono.db）时只自愈一次：拉记录后台建库 + 重试
 let dbHealTried = false;
 
-function applyTheme(theme: "dark" | "light") {
-  document.documentElement.setAttribute("data-theme", theme);
-  // 主窗换色时广播给开着的弹窗：弹窗窗口读不到主窗的 localStorage，
-  // 只能靠事件。只认主窗跟弹窗握手那一次的话，弹窗开着时在主窗换色它不动。
-  if (!isModalWin) void emit("chrono-modal-theme", theme);
-  // 窗口现在是透明的（玻璃外壳），不能再设原生底色 —— 设了就把整块玻璃盖死。
-  // 底色改由 CSS --tint-rgb/--tint-a 那层渐变罩色负责。
-}
-
-// 主题切换动画：View Transitions + 径向渐变遮罩的圆形 soft-reveal。
-// 旧主题整页作底层，新主题整页作上层；新快照用「中心实、边缘羽化」的圆形遮罩
-// 从主题按钮中心放大（--rx/--ry + 可动画半径 --reveal）→ 颜色跟着圆心软边扩散，
-// 波前扫过的地带是一条黑↔白渐变的柔和过渡带（由 --soft 决定羽化宽度）。
-// 圆内圆外都是完整一致的两套画面，不会出现卡片被"切开一半"的脏边。
-// 不支持该 API 或用户偏好减少动态效果时，回退为瞬时切换。
-function farthestCorner(x: number, y: number) {
-  return Math.max(
-    Math.hypot(x, y),
-    Math.hypot(innerWidth - x, y),
-    Math.hypot(x, innerHeight - y),
-    Math.hypot(innerWidth - x, innerHeight - y),
-  );
-}
-
-function setTheme(next: "dark" | "light") {
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const doc = document as Document & {
-    startViewTransition?: (update: () => void) => {
-      ready: Promise<void>;
-      finished: Promise<void>;
-    };
-  };
-  if (reduced || typeof doc.startViewTransition !== "function") {
-    applyTheme(next);
-    return;
-  }
-
-  const btn = $("#theme");
-  if (!btn) {
-    applyTheme(next);
-    return;
-  }
-  const r = btn.getBoundingClientRect();
-  const x = r.left + r.width / 2;
-  const y = r.top + r.height / 2;
-  const radius = farthestCorner(x, y) * 1.05;
-
-  // 把圆形中心、终点半径、羽化宽度注入根元素，CSS 的 ::view-transition-new(root)
-  // 遮罩与 revealFeather keyframes 据此做软边放大（无需 WAAPI）。
-  const root = document.documentElement;
-  root.style.setProperty("--rx", `${x}px`);
-  root.style.setProperty("--ry", `${y}px`);
-  root.style.setProperty("--reveal-final", `${radius}px`);
-  root.style.setProperty("--soft", "46px");
-
-  const vt = doc.startViewTransition(() => applyTheme(next));
-  activeVT = vt;
-  // 被下一次过渡跳过时 finished 会 reject，两种结果都要清掉标记
-  const done = () => {
-    if (activeVT === vt) activeVT = null;
-  };
-  vt.finished.then(done, done);
-}
-
-function initTheme() {
-  const saved = localStorage.getItem(THEME_KEY);
-  if (saved === "dark" || saved === "light") {
-    applyTheme(saved);
-    return;
-  }
-  // 没手动选过就默认白色毛玻璃（原来跟随系统深色偏好，但这版要的外观就是白玻璃）。
-  // 换过 THEME_KEY，所以老机器上存着的 "dark" 不会再把新外观盖掉。
-  applyTheme("light");
-}
-
-// 主题切换冷却：1s 内点第二下不生效（切换动画本身要几百毫秒，连点只会闪）
-let lastThemeAt = -Infinity;
-const THEME_COOLDOWN_MS = 1000;
-
-function toggleTheme() {
-  const now = performance.now();
-  if (now - lastThemeAt < THEME_COOLDOWN_MS) return;
-  lastThemeAt = now;
-  const dark = document.documentElement.getAttribute("data-theme") === "dark";
-  const next: "dark" | "light" = dark ? "light" : "dark";
-  setTheme(next);
-  localStorage.setItem(THEME_KEY, next);
-}
-
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-
-function pad(n: number) {
-  return n.toString().padStart(2, "0");
-}
-
-function toISO(d: Date) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function rangeFor(view: string, d: Date) {
-  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  if (view === "day") return [start, new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1)];
-  if (view === "week") {
-    const monday = new Date(start);
-    monday.setDate(monday.getDate() - monday.getDay() + (monday.getDay() === 0 ? -6 : 1));
-    return [monday, new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7)];
-  }
-  return [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 1)];
-}
-
-function esc(s: string) {
-  const map: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-  return s.replace(/[&<>"']/g, (c) => map[c]);
-}
-
-/** 返回第 i 个柱子的时间窗口 [sMs, eMs) 与显示标签。 */
-function bucketWindow(view: string, i: number, start: Date) {
-  if (view === "day") {
-    const sMs = calendarMs(start) + i * 3600000;
-    return { sMs, eMs: sMs + 3600000, label: `${pad(i)}:00–${pad(i)}:59` };
-  }
-  const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-  const sMs = calendarMs(start) + i * 86400000;
-  const wd = ["日", "一", "二", "三", "四", "五", "六"];
-  const label =
-    view === "week" ? `${d.getMonth() + 1}月${d.getDate()}日 周${wd[d.getDay()]}` : `${d.getMonth() + 1}月${d.getDate()}日`;
-  return { sMs, eMs: sMs + 86400000, label };
-}
-
-function fmtDuration(seconds: number) {
-  const s = Math.round(seconds);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  if (h > 0) return `${h}h ${m}m ${pad(sec)}s`;
-  if (m > 0) return `${m}m ${pad(sec)}s`;
-  return `${sec}s`;
-}
 
 // ---- 刷新间隔设置 ----
 // 与主题一样存 localStorage。最小化/切走时不刷（省资源），切回来补一次。
@@ -309,13 +162,6 @@ function armRefresh() {
     if (isWindowMoving()) return;
     load();
   }, currentRefreshSeconds() * 1000);
-}
-
-function fmtShort(seconds: number) {
-  const s = Math.round(seconds);
-  if (s >= 3600) return `${(s / 3600).toFixed(1)}h`;
-  const m = Math.floor(s / 60);
-  return m >= 1 ? `${m}m` : "<1m";
 }
 
 function friendly(name: string) {
@@ -406,6 +252,7 @@ function renderStats(cardTotals: Record<string, Totals>, label: string) {
 function renderChart(buckets: number[], start: Date) {
   hideTip(); // 重画图表会把柱子全换掉、悬停目标消失：先收掉浮层，免得留个过期的
   const chart = $("#chart");
+  const view = state.view;
   const labelsEl = $("#chart-labels");
   const sub = $("#chart-sub");
   let labels: string[];
@@ -436,16 +283,16 @@ function renderChart(buckets: number[], start: Date) {
   chart.querySelectorAll<HTMLElement>(".col").forEach((col) => {
     const bar = col.firstElementChild as HTMLElement | null;
     if (!bar) return;
-    bar.addEventListener("mouseenter", (e) => showChartTip(e, Number(col.dataset.i), start));
+    bar.addEventListener("mouseenter", (e) => showChartTip(e, Number(col.dataset.i), start, view));
     bar.addEventListener("mousemove", positionTip);
     bar.addEventListener("mouseleave", hideTipSoon);
   });
 }
 
-function showChartTip(e: MouseEvent, i: number, start: Date) {
+function showChartTip(e: MouseEvent, i: number, start: Date, view: string) {
   const tip = document.getElementById("chart-tip");
   if (!tip) return;
-  const { sMs, eMs, label } = bucketWindow(state.view, i, start);
+  const { sMs, eMs, label } = bucketWindow(view, i, start);
   const totals = allocateWindow(state.rows, sMs, eMs);
   const entries = Object.entries(totals)
     .filter(([name]) => !isHiddenUI(name)) // 浮层不单列隐藏应用(其时长仍计入合计)
@@ -694,7 +541,7 @@ async function fetchTrend(name: string, range: TrendRange) {
   trend.error = "";
   paintTrend();
   try {
-    const rows = prepareRows(await invoke<UsageRow[]>("load_usage", { start: toISO(start), end: toISO(end) }));
+    const rows = prepareRows(await invoke<UsageRow[]>("load_process_usage", { start: toISO(start), end: toISO(end), name }));
     if (seq !== trendSeq) return; // 已经有更新的一次在飞：这条旧响应直接作废
     if (trend.name !== name || trend.range !== range) return; // 应用或档位已经换了
     const days = dailyTrend(rows, name, range, today); // 只算这个进程，不混别的应用
@@ -896,19 +743,26 @@ let listFirstRender = true; // 首帧播放行入场动画,之后刷新不再重
 let appFilter = ""; // 应用列表搜索词（原始输入，比较时转小写）
 
 /** 按搜索词隐藏不匹配的行（连同它展开的明细）。只影响列表显示，不动统计。 */
+let listSummary = "";
 function applyFilter() {
   const list = $("#list");
   const q = appFilter.trim().toLowerCase();
   const rows = Array.from(list.querySelectorAll<HTMLElement>(".row"));
   let shown = 0;
+  let seconds = 0;
   for (const row of rows) {
     const name = row.dataset.name ?? "";
     const hit = !q || friendly(name).toLowerCase().includes(q) || name.toLowerCase().includes(q);
     row.classList.toggle("filtered-out", !hit);
     const next = row.nextElementSibling;
     if (next && next.classList.contains("row-detail")) next.classList.toggle("filtered-out", !hit);
-    if (hit) shown++;
+    if (hit) {
+      shown++;
+      if (q) seconds += Number(row.dataset.seconds);
+    }
   }
+  const summary = q ? `${fmtDuration(seconds)}（匹配 ${shown} ${state.gameMode ? "款游戏" : "个应用"}）` : listSummary;
+  if ($("#total").textContent !== summary) $("#total").textContent = summary;
   list.querySelector(".filter-empty")?.remove();
   if (rows.length && !shown) {
     const div = document.createElement("div");
@@ -943,7 +797,7 @@ function renderList(selected: Totals, label: string) {
     const msg = hiddenCount ? `已隐藏 ${hiddenCount} 个应用（圆点连点 3 次可恢复）` : "暂无数据";
     list.innerHTML = `<div class="empty"><div>${msg}</div><div>使用电脑一段时间后再来看看吧</div></div>`;
     const total = all.reduce((a, [, s]) => a + s, 0);
-    $("#total").textContent = total > 0 ? `${fmtDuration(total)}（共 ${visible.length} ${label} · ${hiddenCount} 隐藏）` : "";
+    listSummary = total > 0 ? `${fmtDuration(total)}（共 ${visible.length} ${label} · ${hiddenCount} 隐藏）` : "";
   } else {
     list.querySelector(".empty")?.remove();
     const rows = new Map<string, HTMLButtonElement>();
@@ -976,6 +830,7 @@ function renderList(selected: Totals, label: string) {
         title.innerHTML = `<span class="row-title">${esc(display)}</span>` +
           (display !== name ? `<span class="row-sub">${esc(name)}</span>` : "");
       }
+      if (row.dataset.seconds !== String(secs)) row.dataset.seconds = String(secs);
       const time = row.children[1];
       const duration = fmtDuration(secs);
       if (time.textContent !== duration) time.textContent = duration;
@@ -992,8 +847,7 @@ function renderList(selected: Totals, label: string) {
       }
     }
     const total = all.reduce((a, [, s]) => a + s, 0);
-    const summary = `${fmtDuration(total)}（共 ${visible.length} ${label}${hiddenCount ? ` · ${hiddenCount} 隐藏` : ""}）`;
-    if ($("#total").textContent !== summary) $("#total").textContent = summary;
+    listSummary = `${fmtDuration(total)}（共 ${visible.length} ${label}${hiddenCount ? ` · ${hiddenCount} 隐藏` : ""}）`;
   }
   // 刷新(非首帧)不重播入场动画,并恢复滚动位置
   list.classList.toggle("no-anim", !listFirstRender);
@@ -1118,12 +972,14 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
   let summaries: UsageSummaries;
   try {
     // 顶部只取数据库分组汇总，不把整月明细为每秒刷新重新搬进前端。
+    const queryStart = performance.now();
     summaries = await invoke<UsageSummaries>("load_usage_summaries", {
       dayStart: toISO(cardRanges.day[0]), dayEnd: toISO(cardRanges.day[1]),
       weekStart: toISO(cardRanges.week[0]), weekEnd: toISO(cardRanges.week[1]),
       monthStart: toISO(cardRanges.month[0]), monthEnd: toISO(cardRanges.month[1]),
     });
     if (mySeq !== loadSeq) return;
+    noteQuery(performance.now() - queryStart);
     const includesNow = selected[0].getTime() <= now.getTime() && selected[1].getTime() > now.getTime();
     if (force || selectionChanged || includesNow || Date.now() - selectionMetaCheckedAt >= 60_000) {
       // 切换日期时必读明细。直接用同一份原始行计算标记，省掉一次查询。
@@ -1148,6 +1004,10 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
   } catch (e) {
     const msg = String(e);
     if (mySeq !== loadSeq) return; // 旧响应，作废（错误也别显示）
+    if (msg.startsWith("外部数据库")) {
+      showError(msg);
+      return;
+    }
     if (msg === "PAUSED_NO_DATABASE") {
       RECORDING = false;
       cachedSelectionKey = cachedSelectionMeta = cachedSelectionRowsSig = "";
@@ -1175,6 +1035,12 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
     // 这时别摆一句"数据损坏"吓人 —— 直接把记录后台拉起来，它会建库建表，
     // 过两秒重试一次，界面就正常了。只自愈一次，免得反复拉进程。
     if (!dbHealTried && /no such table|unable to open|does not exist|cannot open/i.test(msg)) {
+      const external = await invoke<string>("tracker_status").catch(() => "") === "external";
+      if (mySeq !== loadSeq) return;
+      if (external) {
+        showError("无法读取外部数据库，请检查路径、权限和备份是否完整。");
+        return;
+      }
       const enabled = await invoke<boolean>("recording_get").catch(() => false);
       if (mySeq !== loadSeq) return;
       if (!enabled) {
@@ -1246,8 +1112,9 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
     }
   }
 
-  $("#date-label").textContent = formatDateLabel();
-  $("#date-sub").textContent = formatDateSub();
+  const date = formatDateLabel(), sub = formatDateSub();
+  if ($("#date-label").textContent !== date) $("#date-label").textContent = date;
+  if ($("#date-sub").textContent !== sub) $("#date-sub").textContent = sub;
 }
 
 /** 是否显示「今天」按钮：不在当前日/周/月视图时才显示，便于一键跳回。 */
@@ -1441,10 +1308,8 @@ async function monthDaysWithData(y: number, m: number): Promise<Set<number>> {
   try {
     const start = new Date(y, m, 1);
     const end = new Date(y, m + 1, 1);
-    const rows = prepareRows(await invoke<UsageRow[]>("load_usage", { start: toISO(start), end: toISO(end) }));
-    dayBuckets(rows, start, end).forEach((v, i) => {
-      if (v > 0) days.add(i + 1);
-    });
+    const result = await invoke<number[]>("load_usage_days", { start: toISO(start), end: toISO(end) });
+    result.forEach(day => days.add(day));
     cache.set(key, days);
   } catch {
     // 查不到就不画点：别让"看不了哪天有记录"把选日期这件事也拦下来
@@ -1549,7 +1414,7 @@ function bindTitlebar() {
   // 标题栏整条可拖拽（按钮除外）：显式调用 startDragging，比 data-tauri-drag-region 更可控
   titlebar.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest(".tb-controls")) return;
+    if ((e.target as HTMLElement).closest(".tb-controls, #dev-chip")) return;
     if ((e.target as HTMLElement).closest(".tb-dot")) return; // 圆点留作彩蛋连点,不拖拽
     noteDragStart();
     e.preventDefault();
@@ -1572,6 +1437,28 @@ function bindTitlebar() {
   // 一开就会在四个角露出方形的投影边（看着像角上多出来一块）。窗口本体已经透出桌面，
   // 没有投影反而更贴。
   appWindow.setShadow(false).catch(() => {});
+}
+
+// 设置弹窗独立初始化，链接只绑定一次。
+const releaseLink = document.getElementById("release-link");
+if (releaseLink) {
+  const status = $("#release-status");
+  const hint = status.textContent;
+  releaseLink.addEventListener("click", async (event) => {
+    event.preventDefault();
+    status.textContent = hint;
+    try {
+      await invoke("open_release_page");
+    } catch {
+      status.textContent = "无法打开浏览器，请复制下方地址手动访问。";
+    }
+  });
+  releaseLink.addEventListener("keydown", (event) => {
+    if (event.key === " ") {
+      event.preventDefault();
+      if (!event.repeat) releaseLink.click();
+    }
+  });
 }
 
 function bind() {
@@ -1763,6 +1650,10 @@ function bind() {
 
   // 弹窗里改了设置 / 勾了隐藏 → 主窗口跟着刷新
   void listen<{ what: string }>("chrono-settings-changed", ({ payload }) => {
+    if (payload.what === "diagnostics") {
+      syncDiagnostics();
+      return;
+    }
     if (payload.what === "purge") {
       dbHealTried = false;
       closeDatePop();
@@ -1847,8 +1738,7 @@ async function init() {
   const label = getCurrentWindow().label;
   const modalKind = label.startsWith("modal-") ? (label.slice(6) as ModalKind) : null;
   if (modalKind === "settings" || modalKind === "hide") {
-    isModalWin = true;
-    initTheme();
+    initTheme(true);
     loadHiddenUI();
     const cfg = await invoke<Config>("get_config");
     HIDDEN = new Set(cfg.hidden.map((s) => s.toLowerCase()));
@@ -1877,30 +1767,39 @@ async function init() {
     })
     .catch(() => {});
 
-  // 顶栏那颗「记录状态」胶囊：在跑=绿点·正在记录中；没在跑=橙点·点这里开始（点一下就开始记）。
+  // 进程锁只确认归属。启用且收到有效心跳才显示绿点。
   const recPill = $<HTMLButtonElement>("#rec-pill");
   if (recPill) {
     let pillState = ""; // 记住上次画的是哪一档：状态没变就别重建 innerHTML（每 5 秒一次白活）
     let pillBusy = false;
+    let pillRequest = 0;
     const paintPill = () => {
-      void Promise.all([
-        invoke<boolean>("recording_get").catch(() => false),
-        invoke<TrackerStatus>("tracker_status").catch(() => "stopped" as const),
-      ]).then(([on, running]) => {
-        if (pillBusy) return; // 正在启动中，别把"正在启动…"覆盖掉
+      const request = ++pillRequest;
+      void recordingState().catch(() => ({
+        on: true, running: "local" as const, warning: healthLabels.unknown,
+      })).then(({ on, running, warning }) => {
+        if (pillBusy || request !== pillRequest) return;
+        document.body.classList.toggle("db-external", running === "external");
         const conflict = running === "conflict";
-        const live = on && running === "local";
-        const key = conflict ? "conflict" : live ? "live" : on ? "off" : "paused";
+        const live = on && running === "local" && !warning;
+        const key = warning ?? (conflict ? "conflict" : live ? "live" : on ? "off" : "paused");
         recPill.classList.add("show");
         recPill.classList.toggle("live", live);
         recPill.classList.toggle("off", !live);
-        recPill.disabled = live || conflict;
+        recPill.disabled = live || conflict || !!warning;
         if (key === pillState) return;
         if (pillState === "conflict") {
           dbHealTried = false;
           if (on && !pendingLoads) void load(true);
         }
         pillState = key;
+        if (warning) {
+          recPill.textContent = warning;
+          recPill.title = running === "external" ? "仅查看外部数据库，后台和数据修改操作已禁用。" : warning === healthLabels.unknown
+            ? "暂时无法确认记录状态，请检查查看器与后台版本是否一致。"
+            : warning + "，状态将自动刷新。";
+          return;
+        }
         if (conflict) {
           recPill.textContent = "本目录未记录 · 后台冲突";
           recPill.title = conflictHint;
@@ -1917,6 +1816,7 @@ async function init() {
       });
     };
     recPillPaint = paintPill;
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) paintPill(); });
     recPill.addEventListener("click", () => {
       if (pillBusy || recPill.classList.contains("live")) return;
       pillBusy = true;
@@ -1950,6 +1850,7 @@ async function init() {
   }
   // 玻璃背板：抓一帧桌面 + 上屏（内部自己 catch，失败就让窗口保持透明）
   void initBackdrop();
+  initDiagnostics();
   loadHiddenUI();
   const cfg = await invoke<Config>("get_config");
   HIDDEN = new Set(cfg.hidden.map((s) => s.toLowerCase()));
@@ -2147,6 +2048,7 @@ async function initModalWindow(kind: ModalKind, extra: string) {
     // ── 左侧栏目：切页 + 记住上次看的那一栏 ──
     // 为什么要分栏：六组设置一路堆到底，面板自然高 835px，而弹窗窗口只放得下 684px，
     // 最下面会被裁掉（实测）。分栏之后面板高度只跟「最高的那一栏」有关。
+    bindDiagnosticsSettings();
     const railBtns = Array.from(document.querySelectorAll<HTMLButtonElement>("#set-rail button"));
     const railInd = document.getElementById("set-rail-ind");
     const panes = Array.from(
@@ -2281,30 +2183,39 @@ async function initModalWindow(kind: ModalKind, extra: string) {
     const recStateEl = document.getElementById("rec-state");
     const markC = (on: boolean) =>
       cPills.forEach((b) => b.classList.toggle("active", b.dataset.value === (on ? "1" : "0")));
-    const paintRecState = (on: boolean, running: TrackerStatus) => {
+    const paintRecState = (on: boolean, running: TrackerStatus, warning: string | null) => {
+      const external = running === "external";
+      document.querySelectorAll<HTMLButtonElement>("#rec-pills button, #auto-pills button, #game-pills button, #unin-pills button")
+        .forEach(button => button.disabled = external);
       markC(on);
       if (!recStateEl) return;
       // 这一行要同时看两个东西：开关状态 + 进程在不在。
       // 关掉「后台记录」时进程是**照旧常驻**的（只是不写库），所以不能只看进程，
       // 否则关了还显示"运行中"（用户看到就是这样）。
-      recStateEl.textContent = running === "conflict" ? conflictHint : !on
+      recStateEl.textContent = external ? "外部库 · 只读" : running === "conflict" ? conflictHint : !on
         ? "记录后台：已暂停"
         : running === "local"
-          ? "记录后台：运行中"
+          ? warning ?? "记录后台：运行中"
           : "记录后台：没在跑（点上面的「开」会把它拉起来）";
     };
-    const refreshRecState = () =>
-      void Promise.all([
-        invoke<boolean>("recording_get").catch(() => true),
-        invoke<TrackerStatus>("tracker_status").catch(() => "stopped" as const),
-      ])
-        .then(([on, running]) => paintRecState(on, running))
-        .catch(() => {});
+    let recRequest = 0;
+    const refreshRecState = () => {
+      const request = ++recRequest;
+      void recordingState().then(({ on, running, warning }) => {
+        if (request === recRequest) paintRecState(on, running, warning);
+      }).catch(() => {
+        if (request === recRequest && recStateEl) recStateEl.textContent = healthLabels.unknown;
+      });
+    };
     let recBusy = false;
+    window.setInterval(() => {
+      if (!document.hidden && !recBusy && !uBusy) refreshRecState();
+    }, 5000);
     cPills.forEach((b) =>
       b.addEventListener("click", () => {
         if (recBusy || uBusy) return;
         recBusy = true;
+        recRequest++;
         b.classList.add("busy"); // 点下去先给个视觉回应（点"本来就亮着"的按钮时尤其重要）
         const want = b.dataset.value === "1";
         markC(want);

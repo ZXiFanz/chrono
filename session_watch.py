@@ -13,6 +13,23 @@ WM_POWERBROADCAST = 0x0218
 PBT_APMSUSPEND = 4
 RESUME_EVENTS = (6, 7, 18)  # critical, suspend, automatic
 WM_CLOSE = 0x0010
+EVENT_SYSTEM_FOREGROUND = 3
+_WinEventProc = ctypes.WINFUNCTYPE(
+    None, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_long,
+    ctypes.c_long, ctypes.c_ulong, ctypes.c_ulong,
+)
+
+
+def _watch_foreground(signal):
+    # WINEVENT_OUTOFCONTEXT 在本线程的消息循环回调，不向其他进程注入代码。
+    user32 = ctypes.windll.user32
+    user32.SetWinEventHook.restype = ctypes.c_void_p
+    callback = _WinEventProc(lambda *_: signal.set())
+    hook = user32.SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, callback, 0, 0, 0)
+    if not hook:
+        raise ctypes.WinError()
+    return hook, callback
 
 
 def _initial_lock():
@@ -37,6 +54,8 @@ class SessionWatch:
         self._locked = self._suspended = False
         self._generation = 0
         self._ready = threading.Event()
+        # 连续切换合并成一次唤醒，回调不读窗口信息，也不操作 SQLite。
+        self.foreground_changed = threading.Event()
         self._closed = threading.Event()
         self._hwnd = None
         self._thread = threading.Thread(target=self._run, name="ChronoSession", daemon=True)
@@ -71,6 +90,7 @@ class SessionWatch:
 
     def _run(self):
         registered = False
+        hook = None
         atom = None
         try:
             wc = win32gui.WNDCLASS()
@@ -88,6 +108,11 @@ class SessionWatch:
                     self._locked = locked
             except Exception:
                 logging.exception("会话状态初始化失败，继续监听电源事件")
+            try:
+                # 直到结束消息循环才允许释放 callback。
+                hook, callback = _watch_foreground(self.foreground_changed)
+            except Exception:
+                logging.exception("前台切换监听不可用，继续定时采样")
             self._ready.set()
             if not self._closed.is_set():
                 win32gui.PumpMessages()
@@ -95,6 +120,8 @@ class SessionWatch:
             logging.exception("会话监听中断，继续轮询")
         finally:
             self._ready.set()
+            if hook:
+                ctypes.windll.user32.UnhookWinEvent(ctypes.c_void_p(hook))
             hwnd, self._hwnd = self._hwnd, None
             with self._mutex:
                 self._locked = self._suspended = False

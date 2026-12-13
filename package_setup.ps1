@@ -9,7 +9,20 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'packaging\archive_helpers.ps1')
 $portableDir = (Get-Item -LiteralPath $Portable).FullName
-$null = Find-PackageBinaries $PSScriptRoot $portableDir
+if (-not (Test-Path -LiteralPath (Join-Path $portableDir 'WebView2Loader.dll') -PathType Leaf)) {
+    throw '便携版缺少 WebView2Loader.dll，无法构建安装包。'
+}
+$label = python -B (Join-Path $PSScriptRoot 'tests\verify_version.py') --label
+if ($LASTEXITCODE -ne 0) { throw 'Chrono 版本校验失败' }
+$version = ($label -split '-')[0]
+$setupName = if ($label -eq $version) { 'Chrono-Setup' } else { "Chrono-Setup-v$label" }
+$binaries = Find-PackageBinaries $PSScriptRoot $portableDir
+foreach ($binary in $binaries.Tracker, $binaries.Viewer) {
+    $info = (Get-Item -LiteralPath $binary).VersionInfo
+    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version) {
+        throw "$binary 版本与 $version 不符，请重新构建便携版。"
+    }
+}
 $workDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Work)
 $outDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 $signToolPath = $null
@@ -32,9 +45,7 @@ function Sign-ReleaseFile([string]$Path) {
 }
 $payload = Join-Path $workDir ('payload-' + [guid]::NewGuid().ToString('N'))
 $files = @('chrono-viewer.exe','chrono-tracker.exe','chrono_config.json','说明书.txt','uninstall.bat')
-if (Test-Path -LiteralPath (Join-Path $portableDir 'WebView2Loader.dll') -PathType Leaf) {
-    $files += 'WebView2Loader.dll'
-}
+$files += 'WebView2Loader.dll'
 [void][IO.Directory]::CreateDirectory($payload)
 try {
     foreach ($file in $files) {
@@ -47,15 +58,20 @@ try {
         $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "packaging\$file"))
         [IO.File]::WriteAllText((Join-Path $payload $file), $content, $utf8bom)
     }
-    python -B -m PyInstaller --noconfirm --onefile --windowed --noupx --version-file (Join-Path $PSScriptRoot 'packaging/Chrono-Setup.version.txt') --name Chrono-Setup `
+    python -B -m PyInstaller --noconfirm --onefile --windowed --noupx --version-file (Join-Path $PSScriptRoot 'packaging/Chrono-Setup.version.txt') --name $setupName `
         --icon (Join-Path $PSScriptRoot 'tauri-viewer\src-tauri\icons\icon.ico') `
         --add-data "$payload;payload" --distpath $outDir --workpath (Join-Path $workDir 'build') `
         --specpath $workDir (Join-Path $PSScriptRoot 'packaging\chrono_setup.py')
     if ($LASTEXITCODE -ne 0) { throw "安装包构建失败，退出码 $LASTEXITCODE。" }
     try {
-        Sign-ReleaseFile (Join-Path $outDir 'Chrono-Setup.exe')
+        $setup = Join-Path $outDir "$setupName.exe"
+        $info = (Get-Item -LiteralPath $setup).VersionInfo
+        if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version) {
+            throw "安装程序版本与 $version 不符。"
+        }
+        Sign-ReleaseFile $setup
     } catch {
-        [IO.File]::Delete((Join-Path $outDir 'Chrono-Setup.exe'))
+        [IO.File]::Delete($setup)
         throw
     }
 } finally {

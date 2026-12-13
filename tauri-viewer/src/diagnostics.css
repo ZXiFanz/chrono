@@ -1,0 +1,34 @@
+#dev-chip[hidden], #dev-panel[hidden], .db-external [data-game-toggle] { display:none }
+#dev-chip, #dev-panel button, #dev-panel select {
+  color:var(--ink-soft); background:var(--btn-bg); border:1px solid var(--pill-border);
+  border-radius:12px; padding:5px 10px; font:inherit; font-size:12px; cursor:pointer;
+}
+#dev-chip { font: 11px "JetBrains Mono", monospace; font-variant-numeric:tabular-nums; white-space:nowrap }
+#dev-chip:hover, #dev-panel button:hover, #dev-panel select:hover { background:var(--btn-bg-hover); color:var(--ink) }
+#dev-chip:focus-visible, #dev-panel :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+#dev-panel {
+  position:fixed; top:48px; right:18px; z-index:500;
+  width:min(382px, 95vw); max-height:calc(100vh - 64px); overflow:auto;
+  padding:16px 18px; color:var(--ink-soft); background:var(--glass-strong);
+  border:1px solid var(--panel-edge); border-radius:22px; box-shadow:var(--shadow);
+  backdrop-filter:blur(22px); font-size:12px;
+}
+#dev-panel strong { font-size:15px; color:var(--ink) }
+#dev-panel .dev-row {display:flex; align-items:center; gap:8px}
+#dev-panel .dev-row + .dev-row {margin-top:12px}
+#dev-panel .dev-row > :last-child { margin-left:auto }
+#dev-panel #dev-close { font-size:17px; line-height:16px; padding:5px 8px }
+#dev-scale {font-size:11px; white-space:nowrap}
+#dev-panel #dev-mode { color:var(--ink-soft); background:var(--pill-on-bg); padding:3px 8px; border-radius:10px }
+#dev-panel select option { color:var(--ink); background:var(--page-bg) }
+#dev-panel canvas { display:block; width:100%; height:74px; margin:8px 0 }
+#dev-panel .dev-grid {display:grid; grid-template-columns:repeat(3,1fr); gap:11px 6px; border-block:1px solid var(--divider); padding:12px 0; margin-bottom:10px}
+#dev-panel .dev-subhead {grid-column:1/-1; font-size:12px; border-top:1px solid var(--divider); padding-top:9px}
+#dev-panel .dev-grid b {display:block; font:600 13px "JetBrains Mono",monospace; color:var(--ink); margin-top:3px}
+#dev-panel p {line-height:1.55; margin:10px 0 14px}
+#dev-panel #dev-copy {background:var(--pill-on-bg); color:var(--ink); border-color:var(--pill-on-border)}
+#dev-panel textarea {width:100%; margin-top:8px; color:var(--ink); background:var(--panel)}
+.db-external .set-pills button:disabled {opacity:.5;cursor:default}
+#dev-panel #dev-status {margin:8px 0; color:var(--ink)}
+#dev-panel button:disabled {opacity:.55; cursor:default}
+#dev-panel .dev-row:has(#dev-test) {flex-wrap:wrap}

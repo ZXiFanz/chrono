@@ -14,6 +14,8 @@ $env:CHRONO_DB = $null
 New-Item -ItemType Directory -Force "$PSScriptRoot/../Chrono-releases" | Out-Null
 Push-Location $PSScriptRoot
 try {
+    python -B tests/verify_version.py
+    if ($LASTEXITCODE -ne 0) { throw 'Chrono version check failed' }
     python -B tests/python_suite.py
     Set-Location tauri-viewer
     npm.cmd test
@@ -32,6 +34,7 @@ try {
     node verify-motion.cjs dist
     node ../tests/refresh.cjs dist
     node ../tests/motion.cjs new --trend
+    node ../tests/motion.cjs new --diagnostics
     if ($Bench) {
         node ../tests/motion.cjs old new new old
         node ../tests/motion.cjs new old old new --cpu=4

@@ -34,6 +34,58 @@ def make_conn():
     return conn
 
 
+class TestTrackerHealth(unittest.TestCase):
+    def test_mapping_isolated_by_database_and_interval(self):
+        import mmap
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "chrono.db")
+            health = tracker.TrackerHealth(path)
+            self.assertIsNotNone(health.mapping)
+            self.addCleanup(health.mapping.close)
+            with mmap.mmap(-1, 8, tagname=tracker.owner_mutex_name(path) + "-health-v1",
+                           access=mmap.ACCESS_READ) as reader:
+                self.assertEqual(reader[0], tracker.STARTING)
+                with mock.patch.object(tracker, "POLL_INTERVAL", 300):
+                    now = tracker._kernel32.GetTickCount64()
+                    health.publish(tracker.HEALTHY)
+                    self.assertEqual(reader[0], tracker.HEALTHY)
+                    self.assertGreaterEqual(int.from_bytes(reader[:], "little") >> 8, now + 900000)
+                health.publish(tracker.DATABASE_ERROR)
+                self.assertEqual(reader[0], tracker.DATABASE_ERROR)
+
+    def test_mapping_failure_does_not_stop_sampling(self):
+        with mock.patch.object(tracker.mmap, "mmap", side_effect=PermissionError), self.assertLogs(level="ERROR"):
+            health = tracker.TrackerHealth("test.db")
+            health.publish(tracker.HEALTHY)
+            self.assertIsNone(health.mapping)
+
+    def test_failed_init_and_write_recover_after_successful_sample(self):
+        conn = make_conn()
+        health = mock.Mock()
+        watch = mock.Mock(snapshot=lambda: (False, 0))
+        ticks = iter([False, True, True, None])
+
+        def tick(*_):
+            recording = next(ticks)
+            if recording is None:
+                raise KeyboardInterrupt
+            tracker.CONFIG["recording"] = recording
+
+        with mock.patch.multiple(tracker, setup_logging=mock.Mock(), TrackerHealth=lambda _: health,
+                ensure_single_instance=lambda: True, cleanup_stale_mei=lambda **_: 0,
+                init_db=mock.Mock(side_effect=[sqlite3.OperationalError(), conn]),
+                prune_old_rows=mock.Mock(), run_game_scan=lambda: None,
+                SessionWatch=lambda: mock.Mock(start=lambda: watch), maybe_backup=lambda *args: (None, 0),
+                reload_config_if_changed=lambda: False, sleep_watch=tick, get_idle_seconds=lambda: 0,
+                sample_activity=mock.Mock(side_effect=[sqlite3.OperationalError(), False, True])), \
+                mock.patch.dict(tracker.CONFIG, recording=True), mock.patch.object(time, "sleep"), \
+                self.assertLogs(level="ERROR"):
+            tracker.main()
+        error = tracker.DATABASE_ERROR
+        self.assertEqual([call.args[0] for call in health.publish.call_args_list],
+                         [error, tracker.STARTING, error, error, error, tracker.HEALTHY])
+
+
 class TestTrackerOwner(unittest.TestCase):
     def test_owner_marker_matches_viewer(self):
         path = r"D:\测试\Chrono\chrono.db"
@@ -351,6 +403,76 @@ class TestSamplingTiming(unittest.TestCase):
 
 
 class TestSamplingBoundaries(unittest.TestCase):
+    def test_foreground_event_wakes_poll_and_coalesces(self):
+        watch = tracker.SessionWatch()
+        watch.foreground_changed.set()
+        watch.foreground_changed.set()
+        with mock.patch.dict(tracker.CONFIG, recording=True), \
+                mock.patch.object(tracker, "reload_config_if_changed") as reload_config:
+            tracker.sleep_watch(30, watch, 0)
+            reload_config.assert_not_called()
+        self.assertFalse(watch.foreground_changed.is_set())
+        self.assertEqual(watch.snapshot(), (False, 0))
+
+    def test_switch_closes_previous_app_even_on_same_second(self):
+        conn = make_conn()
+        self.addCleanup(conn.close)
+        state = tracker.make_tracker_state(conn, detached=True)
+        start = datetime(2026, 12, 12, 9)
+        previous = None
+        watch = tracker.SessionWatch()
+        with mock.patch.object(tracker, "get_idle_seconds", return_value=0), \
+                mock.patch.object(tracker, "get_foreground_info") as foreground:
+            for ms, name in [(0, "editor"), (29000, "popup"), (29700, "chat"),
+                             (30000, "chat"), (32000, "game"), (34000, None),
+                             (60000, "browser"), (90000, "browser")]:
+                now = start + timedelta(milliseconds=ms)
+                foreground.return_value = (name, None)
+                tracker.sample_activity(conn, state, now, previous, watch, 0)
+                previous = now
+        self.assertEqual(conn.execute(
+            "SELECT process_name, duration_s FROM usage_log ORDER BY id"
+        ).fetchall(), [("editor", 29), ("chat", 3), ("game", 2), ("browser", 30)])
+
+    def test_same_second_exclusion_keeps_next_interval(self):
+        conn = make_conn()
+        self.addCleanup(conn.close)
+        state = tracker.make_tracker_state(conn, detached=True)
+        start = datetime(2026, 12, 12, 9)
+        watch = tracker.SessionWatch()
+        previous = None
+        with mock.patch.object(tracker, "EXCLUDED_PROCESSES", {"hidden"}), \
+                mock.patch.object(tracker, "get_idle_seconds", return_value=0), \
+                mock.patch.object(tracker, "get_foreground_info") as foreground:
+            for ms, name in [(0, "editor"), (10200, "hidden"), (10500, "chat"), (40500, "chat")]:
+                now = start + timedelta(milliseconds=ms)
+                foreground.return_value = (name, None)
+                tracker.sample_activity(conn, state, now, previous, watch, 0)
+                previous = now
+        self.assertEqual(conn.execute(
+            "SELECT process_name, duration_s FROM usage_log ORDER BY id"
+        ).fetchall(), [("editor", 10), ("chat", 30)])
+
+    def test_switch_does_not_charge_lock_or_reversed_clock(self):
+        conn = make_conn()
+        self.addCleanup(conn.close)
+        state = tracker.make_tracker_state(conn, detached=True)
+        start = datetime(2026, 12, 12, 9)
+        watch = tracker.SessionWatch()
+        previous = None
+        with mock.patch.object(tracker, "get_idle_seconds", return_value=0), \
+                mock.patch.object(tracker, "get_foreground_info") as foreground:
+            for second, name in [(0, "editor"), (20, "chat"), (21, "lockapp.exe"),
+                                 (600, "browser"), (610, "game"), (605, "editor"),
+                                 (620, "chat"), (630, "other")]:
+                now = start + timedelta(seconds=second)
+                foreground.return_value = (name, None)
+                tracker.sample_activity(conn, state, now, previous, watch, 0)
+                previous = now
+        self.assertEqual(conn.execute(
+            "SELECT process_name, duration_s FROM usage_log ORDER BY id"
+        ).fetchall(), [("editor", 20), ("browser", 10), ("chat", 10)])
+
     def test_session_events_in_main_loop(self):
         import session_watch as sw
         watch = sw.SessionWatch()
@@ -376,7 +498,7 @@ class TestSamplingBoundaries(unittest.TestCase):
                 watch._on_message(0, message, event, 0)
 
         with mock.patch.multiple(tracker, datetime=clock, setup_logging=mock.Mock(),
-                ensure_single_instance=lambda: True, cleanup_stale_mei=mock.Mock(return_value=0),
+                TrackerHealth=mock.Mock(), ensure_single_instance=lambda: True, cleanup_stale_mei=mock.Mock(return_value=0),
                 init_db=lambda: conn, prune_old_rows=mock.Mock(), run_game_scan=lambda: None,
                 SessionWatch=lambda: mock.Mock(start=lambda: watch), maybe_backup=lambda *args: (None, 0),
                 reload_config_if_changed=lambda: False, sleep_watch=tick, get_idle_seconds=lambda: 0,

@@ -4,10 +4,11 @@ const { spawn } = require('node:child_process'), { createServer } = require('nod
 // CPU is renderer main-thread task time. clickRAF is NOT physical input-to-display latency.
 const args = process.argv.slice(2);
 const cpu = Number(args.find(a => a.startsWith('--cpu='))?.slice(6) ?? 1);
+const diagnostics = args.includes('--diagnostics');
 const isTrend = args.includes('--trend');
 const targetsToRun = args.filter(a => !a.startsWith('--'));
-if (![1, 4].includes(cpu) || args.some(a => !['--trend', '--cpu=1', '--cpu=4', 'new', 'old'].includes(a)))
-    throw Error('Usage: node tests/motion.cjs [old|new ...] [--cpu=1|--cpu=4] [--trend]');
+if (![1, 4].includes(cpu) || args.some(a => !['--trend', '--diagnostics', '--cpu=1', '--cpu=4', 'new', 'old'].includes(a)))
+    throw Error('Usage: node tests/motion.cjs [old|new ...] [--cpu=1|--cpu=4] [--trend] [--diagnostics]');
 if (!targetsToRun.length)
     targetsToRun.push('new');
 const base = path.resolve(__dirname, '../..');
@@ -23,16 +24,32 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 function mock() {
     const modal = location.search.includes('settings'), label = modal ? 'modal-settings' : 'main';
     const delay = ms => new Promise(r => setTimeout(r, ms)), q = s => document.querySelector(s);
+    const dev = location.search.includes('diagnostics');
     let tick = 0;
     window.calls = {};
     const set = window.setInterval;
-    window.setInterval = (fn, time, ...args) => { if (time === 1000) {
+    window.setInterval = (fn, time, ...args) => { if (!dev && time === 1000) {
         window.refreshList = fn;
         return 0;
     } return set(fn, time, ...args); };
     window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label }, currentWebview: { windowLabel: label, label } }, transformCallback: () => 1,
         invoke: async (c, a) => {
             calls[c] = (calls[c] || 0) + 1;
+            if (dev) {
+                if (c === 'tracker_status') return 'local';
+                if (c === 'tracker_health') return 'healthy';
+                if (c === 'viewer_resources') return [performance.now() / 100, 42*1048576];
+                if (c === 'glass_metrics') return {processed: 60, repeated: 3, gpu_us: 450, raw_fps: 62.4, limited: 2};
+                if (c === 'backdrop_clock') return [performance.now(), true, false];
+                if (c === 'backdrop_live_frame') {
+                    await delay(16);
+                    const buf = new ArrayBuffer(32), view = new DataView(buf);
+                    for (const offset of [8,12]) view.setUint32(offset,1,true);
+                    view.setUint32(16,calls[c],true);
+                    view.setBigInt64(20,BigInt(Math.round(performance.now()*10000)),true);
+                    return buf;
+                }
+            }
             if (c === 'get_config')
                 return { friendly: {}, hidden: [], games: [] };
             if (c === 'recording_get')
@@ -46,14 +63,14 @@ function mock() {
                 await delay(6);
                 return { row_count: 200, total_duration_s: 30100 + tick, max_ended_at: a.end };
             }
-            if (c === 'load_usage') {
+            if (c === 'load_usage' || c === 'load_process_usage') {
                 await delay(10);
                 window.startDate = a.start.slice(0, 10);
                 return Array.from({ length: 200 }, (_, i) => {
                     const date = s => startDate + 'T' + new Date(s * 1000).toISOString().slice(11, 19);
                     const duration_s = 250 - i + (i === 0 ? tick : 0);
                     return { process_name: 'a' + i + '.exe', duration_s, started_at: date(i * 350), ended_at: date(i * 350 + duration_s) };
-                });
+                }).filter(row => c === "load_usage" || row.process_name === a.name);
             }
             if (c === 'plugin:window|outer_position')
                 return { x: 0, y: 0 };
@@ -147,6 +164,16 @@ function mock() {
             window.refreshList();
             await delay(150);
             check(search.value === 'a8' && q('#list .filtered-out') && !rows()[80].classList.contains('filtered-out'), 'filter');
+            if (rows()[0].dataset.seconds !== undefined) {
+                const hits = [...rows()].filter(row => !row.classList.contains('filtered-out'));
+                check(q('#total').textContent.includes('匹配 ' + hits.length + ' '), 'filtered total');
+                search.value = 'no-such-application-1234';
+                search.dispatchEvent(new Event('input'));
+                check(q('#total').textContent.includes('匹配 0 '), 'empty filter');
+                search.value = '';
+                search.dispatchEvent(new Event('input'));
+                check(!q('#total').textContent.includes('匹配'), 'restore total');
+            }
         }
         await delay(300);
         const p = (a, f) => +a.sort((x, y) => x - y)[Math.ceil(a.length * f) - 1].toFixed(2);
@@ -265,16 +292,71 @@ server.listen(0, '127.0.0.1', async () => {
         const metrics = async () => Object.fromEntries((await call('Performance.getMetrics')).metrics.map(x => [x.name, x.value]));
         for (const name of targetsToRun) {
             dist = paths[name];
-            for (const mode of isTrend ? ['trend'] : ['main', 'settings']) {
+            for (const mode of diagnostics ? ['settings-diagnostics','diagnostics'] : isTrend ? ['trend'] : ['main', 'settings']) {
+                const settings = mode.startsWith('settings');
+                if (diagnostics) await call('Emulation.setDeviceMetricsOverride', {
+                    width:settings ? 420 : 920, height:settings ? 480 : 720, deviceScaleFactor:1, mobile:false
+                });
                 const url = 'http://127.0.0.1:' + server.address().port + '/?' + mode + Date.now();
                 await call('Page.navigate', { url });
                 await wait(950);
-                const ready = mode === 'settings' ? "document.body.classList.contains('modal-mode')" : "document.querySelectorAll('#pages .row').length===200";
+                const ready = settings ? "document.body.classList.contains('modal-mode')" : "document.querySelectorAll('#pages .row').length===200";
                 const check = "location.href===" + JSON.stringify(url) + " && document.readyState==='complete' && " + ready;
                 for (let i = 0; i < 50 && !(await expr(check)); i++)
                     await wait(100);
                 if (!await expr(check))
                     throw Error('initialization failed ' + mode);
+                if (diagnostics) {
+                    const verify = async (expression, reason) => { if (!await expr(expression)) throw Error(reason); };
+                    await expr('window.q = s => document.querySelector(s)');
+                    if (settings) {
+                        await expr("q('[data-tab=about]').click()");
+                        await wait(330);
+                        await expr("const originalInvoke=window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke=async (c,a)=>{if(c==='open_release_page') throw Error('no browser'); return originalInvoke(c,a)}; q('#release-link').click()");
+                        await verify("q('#release-status').textContent.includes('手动访问')", "browser launch failure feedback");
+                        await expr("window.__TAURI_INTERNALS__.invoke=originalInvoke; q('#release-link').click()");
+                        await verify("calls.open_release_page===1 && !q('#release-status').textContent.includes('手动访问') && !location.hash", "release link retry");
+                        await expr("q('[data-tab=dev]').click()");
+                        await wait(330);
+                        await verify("q('#dev-pills button[data-value=\"0\"]').classList.contains('active')","not off by default");
+                        await expr("q('#dev-pills button[data-value=\"1\"]').click()");
+                        await verify("localStorage.getItem('chrono-diagnostics')==='1' && q('[data-tab=about]').getBoundingClientRect().bottom < innerHeight && q('#dev-pills button.active').dataset.value==='1'","developer preference or rail");
+                    } else {
+                        await verify("!q('#dev-chip').hidden", "missing chip");
+                        await expr("q('#dev-chip').click()");
+                        await wait(3500);
+                        await verify("parseFloat(q('#dev-val-0').textContent)>0 && q('#dev-val-1').textContent.includes('ms') && q('#dev-val-7').textContent.includes('42.0') && q('#dev-panel').getBoundingClientRect().bottom < innerHeight","metrics or layout");
+                        await verify("q('#dev-val-9').textContent==='62.4 FPS' && parseInt(q('#dev-val-10').textContent) >= 6 && parseInt(q('#dev-val-10').textContent) * 30 === parseInt(q('#dev-val-5').textContent.split('/')[1])","native capture and rate limit");
+                        await expr("q('#dev-freeze').click()");
+                        const count = await expr('calls.viewer_resources');
+                        await wait(1300);
+                        await verify("calls.viewer_resources===" + count, "freeze");
+                        await expr("q('#dev-freeze').click()");
+                        await wait(2300);
+                    }
+                    await wait(260);
+                    const shot = await call('Page.captureScreenshot',{format:'png'});
+                    fs.writeFileSync(path.join(output,mode+'.png'),Buffer.from(shot.data,'base64'));
+                    if (!settings) {
+                        await expr("q('#dev-test').click()");
+                        await verify("q('#dev-copy').disabled && q('#dev-freeze').disabled && q('#dev-test').textContent==='取消测试'", "test start");
+                        await expr("q('#dev-test').click()");
+                        await verify("!q('#dev-copy').disabled && !q('#dev-freeze').disabled && q('#dev-heading').textContent.includes('10 秒')","test cancellation");
+                        await expr("q('#dev-test').click(); const clock=performance.now.bind(performance); performance.now=()=>clock()+30000");
+                        await wait(1500);
+                        await verify("q('#dev-status').textContent.includes('测试完成') && q('#dev-copy').textContent==='复制报告' && q('#dev-freeze').textContent==='继续'","test completion");
+                        await expr("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>{window.copied=t}}}); q('#dev-copy').click()");
+                        await verify("window.copied.includes('30 秒性能测试') && window.copied.includes('主动限帧丢弃')", "copy test report");
+                        await expr("q('#dev-reset').click()");
+                        await verify("q('#dev-val-0').textContent==='—'","reset");
+                        await expr("localStorage.setItem('chrono-diagnostics','0');window.dispatchEvent(new StorageEvent('storage',{key:'chrono-diagnostics'}))");
+                        const count = await expr('calls.viewer_resources');
+                        await wait(1250);
+                        await verify("q('#dev-chip').hidden && q('#dev-panel').hidden && calls.viewer_resources===" + count, "switch off");
+                    }
+                    record({name,mode,pass:true});
+                    continue;
+                }
                 if (isTrend) {
                     await trendRegression(expr, call);
                     record({ name, mode, cpu, cycles: 6, pass: true });

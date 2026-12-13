@@ -80,7 +80,7 @@ window.__TAURI_INTERNALS__={
       const current=1200+ticks;
       return{day:{'today.exe':current},week:{'history.exe':historyDuration,'peer.exe':peer.duration_s,'today.exe':current},month:{'history.exe':historyDuration,'peer.exe':peer.duration_s,'today.exe':current}};
     }
-    if(command==='load_usage'){
+    if(command==='load_usage'||command==='load_process_usage'){
       if(args.start===iso(-1,0))selectedLoads++;
       return rows().filter(r=>r.ended_at>args.start&&r.started_at<args.end);
     }

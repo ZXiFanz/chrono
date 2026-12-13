@@ -212,7 +212,10 @@ try {
         Write-Host '记录后台已重新启动。' -ForegroundColor Green
     }
 } catch {
-    $failure = $_.Exception.Message
+    $cause = $_.Exception.GetBaseException()
+    $failure = if (($cause.HResult -band 65535) -in 32, 33) {
+        '文件正被占用，请关闭 Chrono 窗口或使用该文件的程序后重试。'
+    } else { $_.Exception.Message }
     for ($i = $changed.Count - 1; $i -ge 0; $i--) {
         $file = $changed[$i]
         try {

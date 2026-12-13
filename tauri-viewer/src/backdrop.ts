@@ -7,6 +7,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { paintStats } from "./paintStats";
+
 const DIV = 8; // 抓屏降采样倍数（模糊也在这张图上算，再放大回去）
 // 4 → 640x360（每帧 900KB 原始像素，120fps 时 IPC 扛不住）；6 → 427x240（410KB）
 const BLUR = 26; // 目标模糊半径（等效 CSS px）
@@ -49,16 +51,74 @@ let positionDirty = false;
 let liveEpoch = 0;
 let liveRequests = 0;
 let waitForFrames = true;
+let directDelivery = false;
+let probeStages: number[][] = [];
 let stopPending: Promise<unknown> = Promise.resolve();
 let retryTimer = 0;
 let retryDelay = 500;
 let probeClockOffset: number | null = null;
+let deliveryReady = false;
+let calibrationId = 0;
+let diagnosticsOffset: number | null = null;
+let positionReceivedAt: number | null = null;
+const MAX_SAMPLES = 2048;
+type MetricPoint = { at: number; value: number };
+
+function emptyMetrics() {
+  return { start: performance.now(), stamps: [] as number[], latency: [] as MetricPoint[], drag: [] as MetricPoint[] };
+}
+
+function resetMeasurements() {
+  if (measurements) measurements = emptyMetrics();
+  positionReceivedAt = null;
+}
+
+// Bound memory even if the panel is frozen while capture continues.
+function recordPoint<T>(list: T[], item: T) {
+  if (list.length >= 32768) list.splice(0, 8192);
+  list.push(item);
+}
+
+export function setGlassDiagnostics(enabled: boolean): void {
+  if (enabled === !!measurements) return;
+  measurements = enabled ? emptyMetrics() : null;
+  positionReceivedAt = null;
+  diagnosticsOffset = null;
+  void invoke("glass_metrics", { enabled }).catch(() => {});
+  if (enabled && deliveryReady && !document.hidden) void configureDelivery(false);
+}
+
+// 只取主窗口实际完成的画布提交。冻结或长时间未读取时，样本也有容量上限。
+export function takeGlassMetrics(reset = false, windowMs = 10000) {
+  if (reset) resetMeasurements();
+  const mode = document.hidden ? "paused" : !liveEnabled() ? "static"
+    : !live || retryDelay > 500 ? "retrying" : "live";
+  const sample = measurements ?? emptyMetrics();
+  const now = performance.now();
+  const cutoff = Math.max(sample.start, now - windowMs);
+  sample.stamps = sample.stamps.filter(t => t >= cutoff);
+  sample.latency = sample.latency.filter(point => point.at >= cutoff);
+  sample.drag = sample.drag.filter(point => point.at >= cutoff);
+  const stamps = sample.stamps;
+  let maxGap = 0;
+  for (let i = 1; i < stamps.length; i++) {
+    maxGap = Math.max(maxGap, stamps[i] - stamps[i - 1]);
+  }
+  return {
+    mode, painted: stamps.length, maxGap, elapsedMs: now - cutoff,
+    latencies: sample.latency.map(point => point.value),
+    align: sample.drag.map(point => point.value),
+    intervals: paintStats(stamps),
+  };
+}
+
 let paintLatencies: number[] = [];
+let probeGaps: number[] = [];
 let paintedFrame = 0;
 let paintedSinceRequest = 0;
 let lastPaintAt = 0;
 let largestPaintGap = 0;
-let pendingFrame: { bytes: Uint8Array<ArrayBuffer>; sequence: number } | null = null;
+let pendingFrame: { bytes: Uint8Array<ArrayBuffer>; sequence: number; received: number } | null = null;
 
 let lastMoveAt = 0; // 最后一次检测到窗口移动的时刻
 
@@ -123,6 +183,8 @@ function rememberPosition(x: number, y: number) {
   if (lastRealX === x && lastRealY === y) return false;
   lastRealX = x;
   lastRealY = y;
+  // 一帧内可能收到多次移动事件，只记录最终用于绘制的坐标。
+  if (measurements && !document.hidden) positionReceivedAt = performance.now();
   positionDirty = true;
   schedulePresentation();
   return true;
@@ -158,7 +220,7 @@ async function follow() {
   }
 }
 
-function paintFrame(buf: Uint8Array<ArrayBuffer>, live: boolean) {
+function paintFrame(buf: Uint8Array<ArrayBuffer>, live: boolean, received = 0) {
     if (!canvas || !ctx) return;
     const headerSize = live ? 28 : 16;
     if (buf.length < headerSize) return;
@@ -167,7 +229,9 @@ function paintFrame(buf: Uint8Array<ArrayBuffer>, live: boolean) {
     const my = head.getInt32(4, true);
     const nw = head.getInt32(8, true);
     const nh = head.getInt32(12, true);
-    const px = buf.subarray(headerSize);
+    const timed = live && buf.length === headerSize + nw * nh * 4 + 20;
+    const started = timed ? performance.now() : 0;
+    const px = buf.subarray(headerSize, timed ? buf.length - 20 : buf.length);
     if (!nw || !nh || px.length !== nw * nh * 4) return;
     if (live) {
       const sequence = head.getUint32(16, true);
@@ -175,6 +239,7 @@ function paintFrame(buf: Uint8Array<ArrayBuffer>, live: boolean) {
       paintedFrame = sequence;
     }
     const monitorChanged = mx !== mon.x || my !== mon.y;
+    if (measurements && monitorChanged) resetMeasurements();
     mon = { x: mx, y: my, w: nw * DIV, h: nh * DIV };
     if (canvas.width !== nw || canvas.height !== nh) {
       canvas.width = nw;
@@ -196,15 +261,33 @@ function paintFrame(buf: Uint8Array<ArrayBuffer>, live: boolean) {
       ctx.drawImage(off, 0, 0);
       off.width = off.height = 0; // 绘制后释放未模糊的首帧缩略图
     }
-    if (live) {
-      paintedSinceRequest++;
+    if (live && (measurements || probeClockOffset !== null)) {
       const now = performance.now();
-      if (probeClockOffset !== null) {
+      if (measurements) recordPoint(measurements.stamps, now);
+      if (probeClockOffset !== null || diagnosticsOffset !== null) {
         const capturedAt = Number(head.getBigInt64(20, true)) / 10_000;
-        if (capturedAt >= 0) paintLatencies.push(Math.max(0, Math.round((now + probeClockOffset - capturedAt) * 1000)));
+        if (capturedAt >= 0 && probeClockOffset !== null) {
+          if (timed && probeStages.length < MAX_SAMPLES) {
+            const extra = new DataView(buf.buffer, buf.byteOffset + buf.length - 20);
+            const sent = Number(extra.getBigInt64(0, true)) / 10000;
+            const us = (ms: number) => Math.round(ms * 1000);
+            probeStages.push([paintedFrame, us(capturedAt), us(sent - Number(extra.getBigInt64(12, true)) / 10000), extra.getUint32(8, true),
+              us(received + probeClockOffset - sent), us(started - received), us(now - started)]);
+          }
+          paintLatencies.push(Math.max(0, Math.round((now + probeClockOffset - capturedAt) * 1000)));
+        }
+        if (capturedAt > 0 && measurements && diagnosticsOffset !== null) {
+          const elapsed = now + diagnosticsOffset - capturedAt;
+          if (elapsed >= 0) recordPoint(measurements.latency, { at: now, value: elapsed });
+        }
       }
-      if (lastPaintAt) largestPaintGap = Math.max(largestPaintGap, now - lastPaintAt);
-      lastPaintAt = now;
+      if (probeClockOffset !== null) paintedSinceRequest++;
+      if (lastPaintAt) {
+        const gap = now - lastPaintAt;
+        largestPaintGap = Math.max(largestPaintGap, gap);
+        if (probeClockOffset !== null && probeGaps.length < MAX_SAMPLES) probeGaps.push(Math.round(gap * 1000));
+      }
+      if (probeClockOffset !== null) lastPaintAt = now;
     }
     if (monitorChanged) positionDirty = true;
 
@@ -235,28 +318,48 @@ function stopLiveStream() {
   pendingFrame = null;
   paintedFrame = 0;
   lastPaintAt = 0;
+  probeGaps = [];
+  probeStages = [];
+  if (measurements) resetMeasurements();
   stopPending = stopPending.then(() => invoke("stop_backdrop_live")).catch(() => {});
 }
+
+let measurements: ReturnType<typeof emptyMetrics> | null = null;
 
 async function receiveLiveFrame(epoch: number) {
   liveRequests++;
   try {
-    const painted = paintedSinceRequest;
-    const paintGapMicros = Math.round(largestPaintGap * 1000);
-    paintedSinceRequest = 0;
-    largestPaintGap = 0;
-    const samples = paintLatencies;
-    paintLatencies = [];
-    const raw = await invoke<ArrayBuffer | number[]>("backdrop_live_frame", {
-      widthDiv: DIV, painted, paintGapMicros, waitForFrame: waitForFrames, paintLatencies: samples,
-    });
+    const request = { widthDiv: DIV, waitForFrame: waitForFrames };
+    if (probeClockOffset !== null) {
+      Object.assign(request, {
+        painted: paintedSinceRequest, paintGapMicros: Math.round(largestPaintGap * 1000),
+        paintLatencies, paintGaps: probeGaps, paintStages: probeStages,
+      });
+      paintedSinceRequest = 0;
+      largestPaintGap = 0;
+      paintLatencies = [];
+      probeGaps = [];
+      probeStages = [];
+    }
+    const raw = await invoke<ArrayBuffer | number[]>("backdrop_live_frame", request);
     if (epoch !== liveEpoch || document.hidden) return;
     const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : Uint8Array.from(raw);
     if (bytes.byteLength <= 28) return;
-    const sequence = new DataView(bytes.buffer, bytes.byteOffset, 28).getUint32(16, true);
+    const head = new DataView(bytes.buffer, bytes.byteOffset, 28);
+    const sequence = head.getUint32(16, true);
     if (sequence <= paintedFrame || sequence <= (pendingFrame?.sequence ?? 0)) return;
     retryDelay = 500;
-    pendingFrame = { bytes, sequence };
+    const received = probeClockOffset === null ? 0 : performance.now();
+    // 单请求事件模式下像素到达即可提交。位置或屏幕变化仍与坐标在同一回调更新。
+    if (directDelivery && waitForFrames && !pendingFrame) {
+      if (head.getInt32(0,true) === mon.x && head.getInt32(4,true) === mon.y &&
+          head.getInt32(8,true) === cw && head.getInt32(12,true) === ch) {
+        paintFrame(bytes, true, received);
+        flushPosition();
+        return;
+      }
+    }
+    pendingFrame = { bytes, sequence, received };
     schedulePresentation();
   } catch {
     if (epoch === liveEpoch) {
@@ -273,21 +376,30 @@ async function receiveLiveFrame(epoch: number) {
   }
 }
 
-async function configureDelivery() {
+// 打开诊断时只重新校时，不重启捕获，也不改变原先的等待或轮询方式。
+async function configureDelivery(initial = true) {
+  const id = ++calibrationId;
   let lowestRoundTrip = Infinity;
   try {
     for (let i = 0; i < 7; i++) {
       const before = performance.now();
-      const [nativeTime, wait, probe] = await invoke<[number, boolean, boolean]>("backdrop_clock");
+      const [nativeTime, wait, probe, direct] = await invoke<[number, boolean, boolean, boolean]>("backdrop_clock");
       const after = performance.now();
-      waitForFrames = wait;
-      if (!probe) break;
-      if (after - before < lowestRoundTrip) {
+      if (id !== calibrationId) return;
+      if (initial) { waitForFrames = wait; directDelivery = direct; }
+      if (!probe && !measurements) break;
+      if (Number.isFinite(nativeTime) && after - before < lowestRoundTrip) {
         lowestRoundTrip = after - before;
-        probeClockOffset = nativeTime - (before + after) / 2;
+        const offset = nativeTime - (before + after) / 2;
+        if (initial && probe) probeClockOffset = offset;
+        if (measurements) diagnosticsOffset = offset;
       }
     }
-  } catch { waitForFrames = false; }
+  } catch {
+    if (initial) waitForFrames = false;
+  } finally {
+    if (initial) deliveryReady = true;
+  }
 }
 
 async function waitForLiveFrames(epoch: number) {
@@ -299,17 +411,26 @@ function schedulePresentation() {
   if (!presentation && !document.hidden) presentation = requestAnimationFrame(present);
 }
 
+function flushPosition() {
+  if (positionDirty && Number.isFinite(lastRealX)) {
+    positionDirty = false;
+    place(lastRealX, lastRealY);
+    if (measurements && positionReceivedAt !== null) {
+      const at = performance.now();
+      recordPoint(measurements.drag, { at, value: at - positionReceivedAt });
+      positionReceivedAt = null;
+    }
+  }
+}
+
 function present(now: number) {
   presentation = 0;
   if (document.hidden) return;
   // 两个异步来源都只留最新值。先更新像素，再用同一拍的最终坐标对齐。
   const frame = pendingFrame;
   pendingFrame = null;
-  if (frame) paintFrame(frame.bytes, true);
-  if (positionDirty && Number.isFinite(lastRealX)) {
-    positionDirty = false;
-    place(lastRealX, lastRealY);
-  }
+  if (frame) paintFrame(frame.bytes, true, frame.received);
+  flushPosition();
   if (!live || waitForFrames) return;
   if (now + 1 >= nextCaptureAt && liveRequests < 3) {
     nextCaptureAt += POLL_INTERVAL_MS;
@@ -416,7 +537,14 @@ export async function initBackdrop() {
   }
   await appWindow.show().catch(() => {});
   paintLightTarget();
-  document.addEventListener("visibilitychange", reloadBackdropInterval);
+  document.addEventListener("visibilitychange", () => {
+    if (measurements) {
+      resetMeasurements();
+      diagnosticsOffset = null;
+      if (!document.hidden) void configureDelivery(false);
+    }
+    reloadBackdropInterval();
+  });
   reloadBackdropInterval();
   await appWindow.onScaleChanged(({ payload }) => {
     const next = payload.scaleFactor;
@@ -443,6 +571,16 @@ export async function initBackdrop() {
   // 订阅成功就**不再跑那个每帧一次 outerPosition() 的 rAF 轮询**。
   // 订阅不到（某些环境/权限）才退回 rAF 轮询。
   let moveEndTimer = 0;
+  function checkMoveEnd() {
+    const remaining = 140 - (performance.now() - lastMoveAt);
+    if (remaining > 0) {
+      moveEndTimer = window.setTimeout(checkMoveEnd, Math.ceil(remaining));
+      return;
+    }
+    moveEndTimer = 0;
+    moving = false;
+    paintLightTarget();
+  }
   let useRafPoll = true;
   try {
     await appWindow.onMoved(({ payload }) => {
@@ -451,14 +589,8 @@ export async function initBackdrop() {
       if (!rememberPosition(x, y)) return;
       moving = true;
       lastMoveAt = performance.now();
-      // 看门狗：最后动过之后 140ms 没新事件 = 停手了。
-      window.clearTimeout(moveEndTimer);
-      moveEndTimer = window.setTimeout(() => {
-        if (moving) {
-          moving = false;
-          paintLightTarget();
-        }
-      }, 140);
+      // A single watchdog covers the drag, even at high input rates.
+      if (!moveEndTimer) moveEndTimer = window.setTimeout(checkMoveEnd, 140);
     });
     useRafPoll = false;
   } catch {

@@ -20,7 +20,9 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (-not $root) { $root = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
-Write-Host "== Chrono 便携版打包 ==" -ForegroundColor Cyan
+$version = python -B (Join-Path $PSScriptRoot 'tests\verify_version.py')
+if ($LASTEXITCODE -ne 0) { throw 'Chrono 版本校验失败' }
+Write-Host "== Chrono $version 便携版打包 ==" -ForegroundColor Cyan
 
 # --- 1) 可选：重新构建 ---
 if ($Build) {
@@ -39,6 +41,14 @@ if ($Build) {
 $binaries = Find-PackageBinaries $root $Artifacts
 $tracker = $binaries.Tracker
 $viewer = $binaries.Viewer
+$loader = Join-Path (Split-Path -Parent $viewer) 'WebView2Loader.dll'
+if (-not (Test-Path -LiteralPath $loader -PathType Leaf)) { throw "缺少 $loader，无法打包。" }
+foreach ($binary in $tracker, $viewer) {
+    $info = (Get-Item -LiteralPath $binary).VersionInfo
+    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version) {
+        throw "$binary 版本与 $version 不符，请重新构建。"
+    }
+}
 
 Write-Host "[1/4] tracker = $tracker"
 Write-Host "      viewer  = $viewer"
@@ -52,13 +62,7 @@ $Out = Initialize-PackageDirectory $Out @(
 Copy-Item -LiteralPath $tracker -Destination (Join-Path $Out 'chrono-tracker.exe')
 Copy-Item -LiteralPath $viewer -Destination (Join-Path $Out 'chrono-viewer.exe')
 Copy-Item -LiteralPath (Join-Path $root 'chrono_config.json') -Destination (Join-Path $Out 'chrono_config.json')
-$loader = Join-Path (Split-Path -Parent $viewer) 'WebView2Loader.dll'
-$packagedLoader = Join-Path $Out 'WebView2Loader.dll'
-if (Test-Path -LiteralPath $loader -PathType Leaf) {
-    Copy-Item -LiteralPath $loader -Destination $packagedLoader
-} elseif (Test-Path -LiteralPath $packagedLoader) {
-    Remove-Item -LiteralPath $packagedLoader
-}
+Copy-Item -LiteralPath $loader -Destination (Join-Path $Out 'WebView2Loader.dll')
 
 $utf8bom = New-Object System.Text.UTF8Encoding($true)
 foreach ($f in 'install.ps1', 'uninstall.ps1', '说明书.txt') {
