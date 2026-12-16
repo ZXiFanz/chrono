@@ -21,7 +21,7 @@ import psutil
 from common import CONFIG, edit_config, reload_config_if_changed
 import gamedetect
 from session_watch import SessionWatch
-from tracker_backup import BACKUP_RETRY_SECONDS, BackupWorker, backup_database, backup_due
+from tracker_backup import BACKUP_RETRY_SECONDS, BackupWorker, backup_database, backup_due, backup_before_prune
 from mei_cleanup import cleanup_stale_mei, mark_own_mei
 
 if getattr(sys, 'frozen', False):
@@ -68,6 +68,10 @@ class TrackerState:
         # 上次观察到的应用负责下一段时长，可能不同于最近写入的行。
         self.active_process = None
         self.detached = False
+        self.clock_blocked = False
+        self.idle_rows = {}
+        self.last_input = None
+        self.poll_delay = POLL_INTERVAL
 
 
 def get_idle_seconds():
@@ -75,12 +79,12 @@ def get_idle_seconds():
     lii = _LASTINPUTINFO()
     lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-        return IDLE_LIMIT  # 无法确认输入状态时跳过本拍
+        raise OSError("无法读取最后输入时间")  # 读取失败不能当作已空闲 5 分钟
     # dwTime 是 32 位 tick，GetTickCount64 是 64 位：开机满 49.7 天后 dwTime 会回绕，
     # 直接相减会得到 ~43 亿毫秒的假"空闲"，tracker 会从此每轮都跳过、不再记录。
     # 取低 32 位差值即真实经过的毫秒数（空闲时长不可能超过 49.7 天）。
     millis = (_kernel32.GetTickCount64() - lii.dwTime) & 0xFFFFFFFF
-    return millis // 1000
+    return millis / 1000
 
 
 def setup_logging():
@@ -132,10 +136,15 @@ def checkpoint_wal(conn):
         return False
 
 
-def latest_usage_row(conn):
+def latest_usage_row(conn, now_ts=None):
+    # 零秒起点只用于续写最新一行。校时后忽略未来起点，经过它时也不能打断新行。
+    # 有真实时长的记录始终参与防重，包括旧版的零跨度正时长行。
     return conn.execute(
-        "SELECT id, process_name, NULL, started_at, ended_at, duration_s "
-        "FROM usage_log ORDER BY ended_at DESC, id DESC LIMIT 1"
+        "SELECT id, process_name, NULL, started_at, ended_at, duration_s FROM usage_log "
+        "WHERE duration_s != 0 OR ended_at != started_at "
+        "OR (id = (SELECT MAX(id) FROM usage_log) AND (?1 IS NULL OR ended_at <= ?1)) "
+        "ORDER BY ended_at DESC, id DESC LIMIT 1",
+        (now_ts,),
     ).fetchone()
 
 
@@ -174,12 +183,37 @@ def _row_ended_at(row):
 
 
 def prune_old_rows(conn):
-    """删除超过保留期的历史记录，控制表体积（30s 采样一天约 2880 行）。"""
-    cutoff = (datetime.now() - timedelta(days=RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
-    cur = conn.execute("DELETE FROM usage_log WHERE started_at < ?", (cutoff,))
-    conn.commit()
-    if cur.rowcount:
-        logging.info(f"清理超过 {RETENTION_DAYS} 天的历史记录 {cur.rowcount} 行")
+    """仅清理已完整过期的区间。时钟可疑或无法保留恢复点时继续采集。"""
+    now = datetime.now()
+    cutoff = (now - timedelta(days=RETENTION_DAYS)).isoformat(timespec="seconds")
+    # 和查看器采用相同的旧记录补时规则，保留跨越清理边界的记录。
+    expired = (
+        "started_at < ?1 AND ended_at < ?1 AND duration_s >= 0 AND "
+        "(ended_at > started_at OR duration_s = 0 OR "
+        "strftime('%Y-%m-%dT%H:%M:%S', started_at, '+' || duration_s || ' seconds') < ?1)"
+    )
+    try:
+        with conn:
+            # 固定待清理的数据，备份完成之前不能被其他连接改写。
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM usage_log WHERE " + expired + " LIMIT 1",
+                                (cutoff,)).fetchone():
+                return
+            # 零秒起点不能用来证明系统日期可信。久未使用的电脑也先跳过本次清理。
+            newest = conn.execute(
+                "SELECT MAX(ended_at) FROM usage_log WHERE duration_s > 0"
+            ).fetchone()[0]
+            if not newest or not timedelta(0) <= now - datetime.fromisoformat(newest) <= timedelta(days=30):
+                logging.warning("跳过历史清理：最近有效记录不在过去 30 天内，请核对系统日期")
+                return
+            database = conn.execute("PRAGMA database_list").fetchone()[2]
+            if not database or not backup_before_prune(database, BACKUP_DIR):
+                logging.warning("跳过历史清理：未获得新的恢复快照")
+                return
+            cur = conn.execute("DELETE FROM usage_log WHERE " + expired, (cutoff,))
+        logging.info("清理超过 %d 天的历史记录 %d 行", RETENTION_DAYS, cur.rowcount)
+    except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
+        logging.warning("跳过历史清理，原始记录已保留：%s", exc)
 
 
 def maybe_backup(now, last_backup_date, retry_after, stop=None):
@@ -199,57 +233,51 @@ def maybe_backup(now, last_backup_date, retry_after, stop=None):
 
 def get_foreground_info():
     """只获取前台进程名。保留旧返回格式，不读取窗口标题。"""
-    try:
-        hwnd = win32gui.GetForegroundWindow()
-        if not hwnd or not win32gui.IsWindowVisible(hwnd):
-            return None, None
-
-        _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        if pid == 0:
-            return None, None
-
-        try:
-            proc = psutil.Process(pid)
-            process_name = proc.name()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            process_name = f"PID:{pid}"
-
-        return process_name, None
-
-    except Exception as e:
-        logging.warning(f"获取前台窗口信息失败: {e}")
+    # 让轮询主循环发布异常状态，避免错误被误认为正常空闲。
+    hwnd = win32gui.GetForegroundWindow()
+    if not hwnd or not win32gui.IsWindowVisible(hwnd):
         return None, None
+
+    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    if pid == 0:
+        return None, None
+
+    try:
+        proc = psutil.Process(pid)
+        process_name = proc.name()
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        process_name = f"PID:{pid}"
+
+    return process_name, None
 
 
 def finalize_current_row(conn, now_ts, now_dt, idle_secs=0, state=None):
     """把最近一行收尾到最后一次输入，超过三个采样间隔的旧行不再延长。"""
-    try:
-        if state is None:
-            state = make_tracker_state(conn)
-        row = state.last_row
-        if not row or not _within_seconds(_row_ended_at(row), now_dt, POLL_INTERVAL * 3):
+    # 让轮询主循环发布异常状态，避免错误被误认为正常空闲。
+    if state is None:
+        state = make_tracker_state(conn)
+    row = state.last_row
+    if not row or not _within_seconds(_row_ended_at(row), now_dt, POLL_INTERVAL * 3):
+        return
+    end_ts = (now_dt - timedelta(seconds=int(idle_secs))).strftime("%Y-%m-%dT%H:%M:%S")
+    if end_ts <= _row_ended_at(row):
+        return
+    if state.active_process and state.active_process != _row_process(row):
+        # 刚切换后便暂停或进入无前台状态，不能把新应用的尾段续到旧行。
+        end = datetime.fromisoformat(end_ts)
+        record_usage(conn, state.active_process, None, end_ts, end,
+                     _duration_seconds(_row_ended_at(row), end_ts), state)
+        return
+    duration = _duration_seconds(_row_started_at(row), end_ts)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if row != latest_usage_row(conn, now_ts) or (state.legacy_end and _row_ended_at(row) < state.legacy_end):
             return
-        end_ts = (now_dt - timedelta(seconds=int(idle_secs))).strftime("%Y-%m-%dT%H:%M:%S")
-        if end_ts <= _row_ended_at(row):
-            return
-        if state.active_process and state.active_process != _row_process(row):
-            # 刚切换后便暂停或进入无前台状态，不能把新应用的尾段续到旧行。
-            end = datetime.fromisoformat(end_ts)
-            record_usage(conn, state.active_process, None, end_ts, end,
-                         _duration_seconds(_row_ended_at(row), end_ts), state)
-            return
-        duration = _duration_seconds(_row_started_at(row), end_ts)
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if row != latest_usage_row(conn) or (state.legacy_end and _row_ended_at(row) < state.legacy_end):
-                return
-            conn.execute(
-                "UPDATE usage_log SET ended_at = ?, duration_s = ? WHERE id = ?",
-                (end_ts, duration, _row_id(row)),
-            )
-        state.last_row = (*row[:4], end_ts, duration)
-    except sqlite3.Error as exc:
-        logging.warning("收尾当前行失败: %s", exc)
+        conn.execute(
+            "UPDATE usage_log SET ended_at = ?, duration_s = ? WHERE id = ?",
+            (end_ts, duration, _row_id(row)),
+        )
+    state.last_row = (*row[:4], end_ts, duration)
 
 
 def _within_seconds(ts_str, now_dt, max_secs):
@@ -287,11 +315,14 @@ def record_usage(conn, process_name, window_title, now_ts, now_dt, initial_durat
     with conn:
         # 读取时间边界和写入都在同一个写事务内，避免另一连接在两步之间写入。
         conn.execute("BEGIN IMMEDIATE")
-        last = latest_usage_row(conn)
+        last = latest_usage_row(conn, now_ts)
         last_end = _row_ended_at(last) if last else ""
         covered_until = max(last_end, state.legacy_end or "")
         continuous = not state.detached and last == state.last_row
         if now_ts <= covered_until:
+            # 正时长回拨期间保留报警，直到越过已有边界并成功建立新起点。
+            if now_ts < covered_until:
+                state.clock_blocked = True
             # 同秒提前唤醒不产生新时长，也不应切断下一拍。保留回拨及外部写入断点。
             if not (continuous and now_ts == last_end == covered_until):
                 state.detached = True
@@ -328,6 +359,7 @@ def record_usage(conn, process_name, window_title, now_ts, now_dt, initial_durat
             is_new = True
     state.last_row = (row_id, process_name, None, start_ts, now_ts, duration)
     state.detached = False
+    state.clock_blocked = False
     return is_new
 
 
@@ -466,19 +498,66 @@ def run_game_scan(force=False):
         return None
 
 
+def trim_idle_tail(conn, state, cutoff, now_ts):
+    """只修正本段连续采样亲自写入的尾部。接手、并发改写时保留原数据。"""
+    if not state.idle_rows:
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if latest_usage_row(conn, now_ts) != state.last_row:
+            return
+        for row in state.idle_rows.values():
+            if conn.execute(
+                "SELECT id, process_name, window_title, started_at, ended_at, duration_s "
+                "FROM usage_log WHERE id=?", (_row_id(row),)
+            ).fetchone() != row:
+                return
+        for row in state.idle_rows.values():
+            start = _row_started_at(row)
+            end = max(start, cutoff)
+            if end < _row_ended_at(row):
+                conn.execute(
+                    "UPDATE usage_log SET ended_at=?, duration_s=? WHERE id=?",
+                    (end, _duration_seconds(start, end), _row_id(row)),
+                )
+        last = latest_usage_row(conn, now_ts)
+    state.last_row = last
+
+
 def sample_activity(conn, state, now_dt, last_poll_dt, watch, generation):
     interval = sample_interval(last_poll_dt, now_dt, state)
     idle_secs = get_idle_seconds()
-    if idle_secs >= IDLE_LIMIT:
+    now_ts = now_dt.isoformat(timespec="seconds")
+    if state.detached:
+        state.idle_rows.clear()
+        state.last_input = None
+    # 在阈值前和到达时复查，避免低频轮询错过休息结束。若调度延迟导致
+    # 恢复输入后才醒来，仍按前一拍观察到的最后输入结算。
+    last_input = now_dt - timedelta(seconds=idle_secs)
+    if state.last_input is not None:
+        # 系统输入时间偶尔回退，不能缩短上次已确认的活动。
+        last_input = max(last_input, state.last_input)
+    crossed = (state.last_input is not None
+               and (last_input - state.last_input).total_seconds() >= IDLE_LIMIT)
+    if idle_secs >= IDLE_LIMIT or crossed:
+        if watch.snapshot() == (False, generation):
+            cutoff = state.last_input if crossed else last_input
+            trim_idle_tail(conn, state, cutoff.isoformat(timespec="seconds"), now_ts)
+        state.idle_rows.clear()
         state.detached = True
-        return False
+        if idle_secs >= IDLE_LIMIT:
+            return False
+    remaining = IDLE_LIMIT - idle_secs
+    state.poll_delay = min(POLL_INTERVAL, remaining - 1 if remaining > 2 else remaining)
+    state.last_input = last_input
+    if last_poll_dt is None or last_input >= last_poll_dt:
+        state.idle_rows.clear()
     process_name, _ = get_foreground_info()
     low = (process_name or "").lower()
     # 查询前台期间也可能收到锁屏或电源事件。
     if watch.snapshot() != (False, generation) or low in LOCK_PROCESSES:
         state.detached = True
         return False
-    now_ts = now_dt.isoformat(timespec="seconds")
     if not process_name or low in EXCLUDED_PROCESSES:
         handle_no_foreground(conn, now_ts, now_dt, idle_secs, state)
         return False
@@ -488,9 +567,12 @@ def sample_activity(conn, state, now_dt, last_poll_dt, watch, generation):
     if (state.detached and state.last_row and last_poll_dt and now_dt >= last_poll_dt
             and now_ts == last_poll_dt.isoformat(timespec="seconds") == _row_ended_at(state.last_row)):
         state.detached = False
+    previous = state.last_row
     record_usage(conn, owner, None, now_ts, now_dt, interval, state)
+    if idle_secs > 0 and state.last_row != previous and state.last_row[5] > 0:
+        state.idle_rows[_row_id(state.last_row)] = state.last_row
     state.active_process = process_name
-    return True
+    return not state.clock_blocked
 
 
 def main():
@@ -549,6 +631,7 @@ def main():
                 reload_config_if_changed()
                 apply_sampling_config(state)
                 now_dt = datetime.now()
+                state.poll_delay = POLL_INTERVAL
                 blocked, current = watch.snapshot()
                 # 即使一次锁屏和解锁都落在两次采样之间，也不能跨过事件补时。
                 if blocked or current != generation:
@@ -568,6 +651,8 @@ def main():
                     if sample_activity(conn, state, now_dt, last_poll_dt, watch, generation):
                         poll_count += 1
                         status = HEALTHY
+                    elif state.clock_blocked:
+                        status = SAMPLE_ERROR
                 # 空闲和锁屏仍刷新心跳，但写入失败后须等成功采样才解除报警。
                 if status in (STARTING, HEALTHY):
                     status = HEALTHY if CONFIG.get("recording", True) else STARTING
@@ -579,7 +664,7 @@ def main():
                 if time.monotonic() >= next_checkpoint:
                     delay = CHECKPOINT_EVERY_SECONDS if checkpoint_wal(conn) else 60
                     next_checkpoint = time.monotonic() + delay
-                sleep_watch(POLL_INTERVAL, watch, generation)
+                sleep_watch(state.poll_delay, watch, generation)
             except Exception as e:
                 status = DATABASE_ERROR if isinstance(e, sqlite3.Error) else SAMPLE_ERROR
                 health.publish(status)

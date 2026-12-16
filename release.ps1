@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+)?$')][string]$Name)
+param([Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-z0-9]+)?$')][string]$Name)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Set-Location $PSScriptRoot

@@ -54,3 +54,48 @@ export function fmtShort(seconds: number) {
   const m = Math.floor(s / 60);
   return m >= 1 ? `${m}m` : "<1m";
 }
+
+const WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+
+/** 顶部日期主标签：日=YYYY年MM月DD日；周=周一至周日（跨年时结束日期补年份）；月=YYYY年MM月。 */
+export function dateLabel(view: string, d: Date) {
+  if (view === "day") return `${d.getFullYear()}年${pad(d.getMonth() + 1)}月${pad(d.getDate())}日`;
+  if (view === "week") {
+    const [monday] = rangeFor("week", d);
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    const end =
+      monday.getFullYear() === sunday.getFullYear()
+        ? `${pad(sunday.getMonth() + 1)}月${pad(sunday.getDate())}日`
+        : `${sunday.getFullYear()}年${pad(sunday.getMonth() + 1)}月${pad(sunday.getDate())}日`;
+    return `${monday.getFullYear()}年${pad(monday.getMonth() + 1)}月${pad(monday.getDate())}日 - ${end}`;
+  }
+  return `${d.getFullYear()}年${pad(d.getMonth() + 1)}月`;
+}
+
+/**
+ * 所选周期是不是“现在”所在的周期。
+ * 按周期区间比较，不按日期大小：当前周里选未来一天仍是“本周”，当前月里选其他日仍是“本月”。
+ */
+export function isCurrentPeriod(view: string, d: Date, now: Date = new Date()) {
+  if (view === "day") {
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  }
+  if (view === "week") return rangeFor("week", d)[0].getTime() === rangeFor("week", now)[0].getTime();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+}
+
+/** 日期副标题：日=星期X（保留星期信息）；周/月=当前周期“本周/本月”，历史周期“所选周/所选月”。 */
+export function periodSub(view: string, d: Date, now: Date = new Date()) {
+  if (view === "day") return WEEKDAYS[d.getDay()];
+  const current = isCurrentPeriod(view, d, now);
+  if (view === "week") return current ? "本周" : "所选周";
+  return current ? "本月" : "所选月";
+}
+
+/** 图表副标题：与日期副标题同源（都从 isCurrentPeriod 推出来），避免两处判断分叉。 */
+export function chartSub(view: string, d: Date, now: Date = new Date()) {
+  if (view === "day") return "逐小时分布";
+  const current = isCurrentPeriod(view, d, now);
+  if (view === "week") return current ? "每日 · 本周" : "每日 · 所选周";
+  return current ? "每日 · 本月" : "每日 · 所选月";
+}

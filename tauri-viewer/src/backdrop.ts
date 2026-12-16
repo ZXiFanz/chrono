@@ -112,7 +112,6 @@ export function takeGlassMetrics(reset = false, windowMs = 10000) {
   };
 }
 
-let paintLatencies: number[] = [];
 let probeGaps: number[] = [];
 let paintedFrame = 0;
 let paintedSinceRequest = 0;
@@ -265,19 +264,17 @@ function paintFrame(buf: Uint8Array<ArrayBuffer>, live: boolean, received = 0) {
       const now = performance.now();
       if (measurements) recordPoint(measurements.stamps, now);
       if (probeClockOffset !== null || diagnosticsOffset !== null) {
-        const capturedAt = Number(head.getBigInt64(20, true)) / 10_000;
-        if (capturedAt >= 0 && probeClockOffset !== null) {
-          if (timed && probeStages.length < MAX_SAMPLES) {
-            const extra = new DataView(buf.buffer, buf.byteOffset + buf.length - 20);
-            const sent = Number(extra.getBigInt64(0, true)) / 10000;
-            const us = (ms: number) => Math.round(ms * 1000);
-            probeStages.push([paintedFrame, us(capturedAt), us(sent - Number(extra.getBigInt64(12, true)) / 10000), extra.getUint32(8, true),
-              us(received + probeClockOffset - sent), us(started - received), us(now - started)]);
-          }
-          paintLatencies.push(Math.max(0, Math.round((now + probeClockOffset - capturedAt) * 1000)));
+        const dequeuedAt = Number(head.getBigInt64(20, true)) / 10_000;
+        if (dequeuedAt > 0 && timed && probeClockOffset !== null && probeStages.length < MAX_SAMPLES) {
+          const extra = new DataView(buf.buffer, buf.byteOffset + buf.length - 20);
+          const sent = Number(extra.getBigInt64(0, true)) / 10000;
+          const us = (ms: number) => Math.round(ms * 1000);
+          probeStages.push([paintedFrame, Math.round(Number(extra.getBigInt64(12, true)) / 10),
+            us(sent - dequeuedAt), extra.getUint32(8, true),
+            us(received + probeClockOffset - sent), us(started - received), us(now - started)]);
         }
-        if (capturedAt > 0 && measurements && diagnosticsOffset !== null) {
-          const elapsed = now + diagnosticsOffset - capturedAt;
+        if (dequeuedAt > 0 && measurements && diagnosticsOffset !== null) {
+          const elapsed = now + diagnosticsOffset - dequeuedAt;
           if (elapsed >= 0) recordPoint(measurements.latency, { at: now, value: elapsed });
         }
       }
@@ -333,11 +330,10 @@ async function receiveLiveFrame(epoch: number) {
     if (probeClockOffset !== null) {
       Object.assign(request, {
         painted: paintedSinceRequest, paintGapMicros: Math.round(largestPaintGap * 1000),
-        paintLatencies, paintGaps: probeGaps, paintStages: probeStages,
+        paintGaps: probeGaps, paintStages: probeStages,
       });
       paintedSinceRequest = 0;
       largestPaintGap = 0;
-      paintLatencies = [];
       probeGaps = [];
       probeStages = [];
     }

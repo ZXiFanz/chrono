@@ -17,12 +17,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Chrono 版本校验失败' }
 $version = ($label -split '-')[0]
 $setupName = if ($label -eq $version) { 'Chrono-Setup' } else { "Chrono-Setup-v$label" }
 $binaries = Find-PackageBinaries $PSScriptRoot $portableDir
-foreach ($binary in $binaries.Tracker, $binaries.Viewer) {
-    $info = (Get-Item -LiteralPath $binary).VersionInfo
-    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version) {
-        throw "$binary 版本与 $version 不符，请重新构建便携版。"
-    }
-}
 $workDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Work)
 $outDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 $signToolPath = $null

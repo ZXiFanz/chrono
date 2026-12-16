@@ -1,5 +1,5 @@
 import { activeVT, applyTheme, initTheme, toggleTheme } from "./theme";
-import { pad, toISO, rangeFor, esc, bucketWindow, fmtDuration, fmtShort } from "./format";
+import { pad, toISO, rangeFor, esc, bucketWindow, fmtDuration, fmtShort, chartSub, dateLabel, isCurrentPeriod, periodSub } from "./format";
 import { healthLabels, recordingState, conflictHint, type TrackerStatus } from "./recording";
 import { initDiagnostics, bindDiagnosticsSettings, syncDiagnostics, noteQuery } from "./diagnostics";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,6 +19,7 @@ import "@fontsource/fira-sans/latin-700.css";
 import "./styles.css";
 import { bindBackdropSettings, initBackdrop, isWindowMoving, noteDragStart, reloadBackdropInterval } from "./backdrop";
 import { allocate, allocateWindow, calendarMs, dailyTrend, dayBuckets, hourBuckets, prepareRows, rowTimes, trendWindow, type UsageRow, type Totals, type TrendDay } from "./stats";
+import { renderTipHtml, summarizeTip } from "./tip";
 
 type Config = {
   friendly: Record<string, string>;
@@ -53,7 +54,12 @@ let hiddenUI: Set<string> = new Set(); // 存进程名小写
 function loadHiddenUI() {
   try {
     const raw = localStorage.getItem(HIDDEN_UI_KEY);
-    hiddenUI = raw ? new Set<string>(JSON.parse(raw)) : new Set();
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    // 统一归一化成小写：旧数据/手写 localStorage 若是大写，isHiddenUI 会匹配失败，
+    // 隐藏项就会重新出现在列表和浮层里。非数组/非字符串值一律忽略。
+    hiddenUI = new Set<string>(
+      Array.isArray(list) ? list.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase()) : [],
+    );
   } catch {
     hiddenUI = new Set();
   }
@@ -88,17 +94,25 @@ async function toggleGameMark(name: string) {
     showError(`保存失败：${String(e)}`);
     return;
   }
-  await refreshGames();
+  await refreshConfig();
 }
 
-/** 重读 chrono_config.json 里的游戏名单，然后强制重画（扫描完 / 手动标记后都要走）。 */
-async function refreshGames() {
+function applyConfig(cfg: Config) {
+  HIDDEN = new Set(cfg.hidden.map((s) => s.toLowerCase()));
+  GAMES = new Set(cfg.games.map((s) => s.toLowerCase()));
+  NOT_GAMES = new Set((cfg.not_games ?? []).map((s) => s.toLowerCase()));
+  FRIENDLY = cfg.friendly;
+}
+
+let configSeq = 0;
+async function refreshConfig() {
+  const seq = ++configSeq;
   try {
     const cfg = await invoke<Config>("get_config");
-    GAMES = new Set(cfg.games.map((s) => s.toLowerCase()));
-    NOT_GAMES = new Set((cfg.not_games ?? []).map((s) => s.toLowerCase()));
-    FRIENDLY = cfg.friendly;
-  } catch {
+    if (seq !== configSeq) return;
+    applyConfig(cfg);
+  } catch (error) {
+    if (seq === configSeq) showError('配置读取失败：' + String(error));
     return;
   }
   void load(true);
@@ -201,21 +215,11 @@ function usageSignature(rows: UsageRow[], key: string) {
 }
 
 function formatDateLabel() {
-  const d = state.date;
-  const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-  if (state.view === "day") return `${d.getFullYear()}年${pad(d.getMonth() + 1)}月${pad(d.getDate())}日`;
-  if (state.view === "week") {
-    const [monday] = rangeFor("week", d);
-    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
-    return `${monday.getFullYear()}年${pad(monday.getMonth() + 1)}月${pad(monday.getDate())}日 - ${pad(sunday.getMonth() + 1)}月${pad(sunday.getDate())}日`;
-  }
-  return `${d.getFullYear()}年${pad(d.getMonth() + 1)}月`;
+  return dateLabel(state.view, state.date);
 }
 
 function formatDateSub() {
-  const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-  if (state.view === "day") return weekdays[state.date.getDay()];
-  return state.view === "week" ? "本周" : "本月";
+  return periodSub(state.view, state.date);
 }
 
 function todayISO() {
@@ -255,19 +259,18 @@ function renderChart(buckets: number[], start: Date) {
   const view = state.view;
   const labelsEl = $("#chart-labels");
   const sub = $("#chart-sub");
+  // 副标题与日期副标题同源：当前周期“本周/本月”，历史周期“所选周/所选月”
+  sub.textContent = chartSub(state.view, state.date);
   let labels: string[];
   if (state.view === "day") {
     labels = Array.from({ length: 24 }, (_, h) => (h % 6 === 0 ? `${h}` : ""));
-    sub.textContent = "逐小时分布";
   } else if (state.view === "week") {
     labels = ["一", "二", "三", "四", "五", "六", "日"];
-    sub.textContent = "每日 · 本周";
   } else {
     labels = buckets.map((_, i) => {
       const dayNum = start.getDate() + i;
       return i === 0 || i === buckets.length - 1 || dayNum % 5 === 0 ? `${dayNum}` : "";
     });
-    sub.textContent = "每日 · 本月";
   }
   const max = Math.max(...buckets, 1);
   chart.innerHTML = buckets
@@ -294,23 +297,11 @@ function showChartTip(e: MouseEvent, i: number, start: Date, view: string) {
   if (!tip) return;
   const { sMs, eMs, label } = bucketWindow(view, i, start);
   const totals = allocateWindow(state.rows, sMs, eMs);
-  const entries = Object.entries(totals)
-    .filter(([name]) => !isHiddenUI(name)) // 浮层不单列隐藏应用(其时长仍计入合计)
-    .sort((a, b) => b[1] - a[1]);
-  const total = entries.reduce((a, [, v]) => a + v, 0);
-  let html = `<div class="tip-title">${label}</div>`;
-  if (!entries.length) {
-    html += `<div class="tip-empty">无使用</div>`;
-  } else {
-    // 全量列出（不再截断成"还有 N 个"）：鼠标移进浮层后可直接滚轮翻看
-    html += `<div class="tip-list">${entries
-      .map(([name, secs]) => `<div class="tip-row"><span>${esc(friendly(name))}</span><span>${fmtShort(secs)}</span></div>`)
-      .join("")}</div>`;
-    html += `<div class="tip-total"><span>合计</span><span>${fmtShort(total)}</span></div>`;
-  }
+  // 先算全量再拆可见/隐藏：合计与柱高同源（都含界面隐藏项），隐藏项只给匿名时长
+  const summary = summarizeTip(totals, isHiddenUI);
   cancelTipHide();
   tipScrollTarget = null; // 换了内容，取消上一轮还没滚完的动画
-  tip.innerHTML = html;
+  tip.innerHTML = renderTipHtml(label, summary, friendly);
   tip.style.display = "block";
   positionTip(e);
 }
@@ -933,6 +924,7 @@ let cachedSelectionMeta = "";
 let cachedSelectionRows: UsageRow[] = [];
 let cachedSelectionRowsSig = "";
 let selectionMetaCheckedAt = 0;
+let selectionReadAt = 0;
 let renderedListSig = "";
 let renderedChartSig = "";
 
@@ -981,10 +973,13 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
     if (mySeq !== loadSeq) return;
     noteQuery(performance.now() - queryStart);
     const includesNow = selected[0].getTime() <= now.getTime() && selected[1].getTime() > now.getTime();
-    if (force || selectionChanged || includesNow || Date.now() - selectionMetaCheckedAt >= 60_000) {
+    // 同行数、同时长、同结束时间的替换不会改变元数据。定期复核明细，校时回拨也要重读。
+    const age = Date.now() - selectionReadAt;
+    const recheck = age < 0 || age >= 300_000;
+    if (force || selectionChanged || includesNow || recheck || Date.now() - selectionMetaCheckedAt >= 60_000) {
       // 切换日期时必读明细。直接用同一份原始行计算标记，省掉一次查询。
       const range = { start: toISO(selected[0]), end: toISO(selected[1]) };
-      let needRows = force || selectionChanged;
+      let needRows = force || selectionChanged || recheck;
       if (!needRows) {
         const meta = await invoke<UsageMeta>("load_usage_meta", range);
         if (mySeq !== loadSeq) return;
@@ -994,10 +989,11 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
         selectionRows = await invoke<UsageRow[]>("load_usage", range);
         if (mySeq !== loadSeq) return;
         const { sig, meta } = usageSignature(selectionRows, selectionKey);
+        selectionReadAt = Date.now();
+        selectionRowsChanged = cachedSelectionRowsSig !== sig;
         cachedSelectionRowsSig = sig;
         cachedSelectionMeta = meta;
         cachedSelectionRows = selectionRows;
-        selectionRowsChanged = true;
       }
       selectionMetaCheckedAt = Date.now();
     }
@@ -1026,7 +1022,7 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
       const emptyBuckets = state.view === "day" ? hourBuckets : dayBuckets;
       renderChart(emptyBuckets([], selected[0], selected[1]), selected[0]);
       $("#update-label").textContent = "已暂停";
-      $("#today").classList.toggle("hidden", !showTodayBtn());
+      $("#today").classList.toggle("hidden", !showTodayBtn(now));
       $("#date-label").textContent = formatDateLabel();
       $("#date-sub").textContent = formatDateSub();
       return;
@@ -1073,9 +1069,7 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
   }
   $("#today").classList.toggle("hidden", !showTodayBtn());
   hideError(); // meta 查询成功即说明数据库可读，错误条该收了（否则短路时会一直挂着）
-  const keepName = (name: string) => state.gameMode
-    ? GAMES.has(name.toLowerCase())
-    : !HIDDEN.has(name.toLowerCase());
+  const keepName = (name: string) => !HIDDEN.has(name.toLowerCase()) && (!state.gameMode || isMarkedGame(name));
   // 慢响应可能压着下一拍回来；旧响应不能覆盖较新的数据或 DOM。
   if (mySeq !== loadSeq) return;
   cachedSelectionKey = selectionKey;
@@ -1086,7 +1080,7 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
     ]),
   ) as Record<keyof typeof cardRanges, Totals>;
   const label = state.gameMode ? "款游戏" : "个应用";
-  const cardsSig = JSON.stringify(
+  const cardsSig = localDay(now) + label + JSON.stringify(
     Object.fromEntries(Object.entries(cardTotals).map(([key, totals]) => [key, Object.entries(totals).sort(([a], [b]) => a.localeCompare(b))])),
   );
   if (force || cardsSig !== renderedCardsSig) {
@@ -1115,18 +1109,14 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
   const date = formatDateLabel(), sub = formatDateSub();
   if ($("#date-label").textContent !== date) $("#date-label").textContent = date;
   if ($("#date-sub").textContent !== sub) $("#date-sub").textContent = sub;
+  // 副标题是周期状态，不能跟图表桶一起被缓存短路：跨零点从“本周”变“所选周”时
+  // 桶可能不变，这里无条件同步（与 renderChart 里的赋值同源，值相同不会闪烁）。
+  const csub = chartSub(state.view, state.date);
+  if ($("#chart-sub").textContent !== csub) $("#chart-sub").textContent = csub;
 }
 
-/** 是否显示「今天」按钮：不在当前日/周/月视图时才显示，便于一键跳回。 */
-function showTodayBtn() {
-  const now = new Date();
-  if (state.view === "day") return state.date.toDateString() !== now.toDateString();
-  if (state.view === "week") {
-    const [curMonday] = rangeFor("week", now);
-    const [selMonday] = rangeFor("week", state.date);
-    return curMonday.getTime() !== selMonday.getTime();
-  }
-  return state.date.getFullYear() !== now.getFullYear() || state.date.getMonth() !== now.getMonth();
+function showTodayBtn(now: Date = new Date()) {
+  return !isCurrentPeriod(state.view, state.date, now);
 }
 
 /** 错误条：数据加载失败时给出提示，而不是静默让「更新于」时间停滞。 */
@@ -1683,7 +1673,7 @@ function bind() {
   });
   // 设置弹窗里点了「重新扫描游戏」→ 名单可能变了，重读配置再重画
   void listen("chrono-games-changed", () => {
-    void refreshGames();
+    void refreshConfig();
   });
   // 弹窗拖动后会把自己的位置报过来 —— 位置只由主窗口记，避免两个窗口各写各的
   void listen<{ kind: string; x: number; y: number }>("chrono-modal-moved", (e) => {
@@ -1701,15 +1691,23 @@ function bind() {
       s.select();
       return;
     }
+    if (e.key === "F5") {
+      e.preventDefault();
+      if (e.repeat) return;
+      loadHiddenUI();
+      closeDatePop();
+      if (trend.open) {
+        dropTrend(trend.name);
+        void fetchTrend(trend.name, trend.range);
+      }
+      void refreshConfig();
+      return;
+    }
     // 焦点在输入框里时不翻页（否则按 ←/→ 会改日期）
     const tag = (e.target as HTMLElement).tagName;
     if (tag === "INPUT" || tag === "TEXTAREA") return;
     if (e.key === "ArrowLeft") navigate(-1);
     if (e.key === "ArrowRight") navigate(1);
-    if (e.key === "F5") {
-      e.preventDefault();
-      load();
-    }
   });
   window.addEventListener("resize", () => moveIndicator(state.view));
   moveIndicator(state.view);
@@ -1740,11 +1738,7 @@ async function init() {
   if (modalKind === "settings" || modalKind === "hide") {
     initTheme(true);
     loadHiddenUI();
-    const cfg = await invoke<Config>("get_config");
-    HIDDEN = new Set(cfg.hidden.map((s) => s.toLowerCase()));
-    GAMES = new Set(cfg.games.map((s) => s.toLowerCase()));
-    NOT_GAMES = new Set((cfg.not_games ?? []).map((s) => s.toLowerCase()));
-    FRIENDLY = cfg.friendly;
+    applyConfig(await invoke<Config>("get_config"));
     const extra = localStorage.getItem(`chrono-modal-range-${modalKind}`) ?? "";
     await initModalWindow(modalKind, extra);
     return;
@@ -1852,11 +1846,7 @@ async function init() {
   void initBackdrop();
   initDiagnostics();
   loadHiddenUI();
-  const cfg = await invoke<Config>("get_config");
-  HIDDEN = new Set(cfg.hidden.map((s) => s.toLowerCase()));
-  GAMES = new Set(cfg.games.map((s) => s.toLowerCase()));
-  NOT_GAMES = new Set((cfg.not_games ?? []).map((s) => s.toLowerCase()));
-  FRIENDLY = cfg.friendly;
+  applyConfig(await invoke<Config>("get_config"));
   const tip = document.createElement("div");
   tip.id = "chart-tip";
   tip.className = "chart-tip";
@@ -2318,6 +2308,10 @@ async function initModalWindow(kind: ModalKind, extra: string) {
   }
 
   // ── 隐藏应用 ──
+  await fillHideList(extra);
+}
+
+async function fillHideList(extra: string) {
   let start = "";
   let end = "";
   try {
@@ -2333,9 +2327,11 @@ async function initModalWindow(kind: ModalKind, extra: string) {
   try {
     rows = await invoke<UsageRow[]>("load_usage", { start, end });
   } catch {
-    rows = [];
+    listEl.innerHTML = '<div class="hide-empty">读取失败，请检查数据库。<button type="button" class="pill">重试</button></div>';
+    listEl.querySelector("button")!.onclick = () => void fillHideList(extra);
+    return;
   }
-  const totals = allocate(rows, new Date(start), new Date(end));
+  const totals = allocate(rows.filter(row => !HIDDEN.has(row.process_name.toLowerCase())), new Date(start), new Date(end));
   const entries = Object.entries(totals)
     .filter(([, s]) => s > 0)
     .sort((a, b) => b[1] - a[1]);

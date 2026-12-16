@@ -6,7 +6,7 @@ async function verify(){
     onScaleChanged:async cb=>{win.change=cb}};
   const ctx=vm.createContext({getCurrentWindow:()=>win,appWindow:win,currentMonitor:async()=>({workArea:{position:{x:-1920,y:0},size:{width:1920,height:1050}}}),
     DIV:8,canvas:{style:{}},cw:240,ch:135,lastRealX:-1875,lastRealY:900,scale:1,positionDirty:false,rememberPosition(){},schedulePresentation(){},
-    probeClockOffset:null,probeStages:[],probeGaps:[],measurements:null,live:true,paintedFrame:8,pendingFrame:null,liveRequests:0,paintedSinceRequest:0,largestPaintGap:0,paintLatencies:[],waitForFrames:true,
+    probeClockOffset:null,probeStages:[],probeGaps:[],measurements:null,live:true,paintedFrame:8,pendingFrame:null,liveRequests:0,paintedSinceRequest:0,largestPaintGap:0,waitForFrames:true,
     liveEpoch:1,stopPending:Promise.resolve(),lastPaintAt:0,retryDelay:500,retryTimer:0,document:{hidden:false},liveEnabled:()=>true,
     reloadBackdropInterval(){},window:{setTimeout:(_,delay)=>waits.push(delay)},invoke:async name=>{calls.push(name);if(name==="backdrop_live_frame")throw Error("capture disconnected")}});
   const run=code=>vm.runInContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}),ctx);
@@ -52,7 +52,7 @@ async function verify(){
   let now=0;
   ctx.performance={now:()=>now};
   run(fs.readFileSync("src/paintStats.ts","utf8").replace("export function","function"));
-  run(src.slice(src.indexOf("const MAX_SAMPLES"),src.indexOf("let paintLatencies")).replaceAll("export function","function"));
+  run(src.slice(src.indexOf("const MAX_SAMPLES"),src.indexOf("let probeGaps")).replaceAll("export function","function"));
   run("measurements=emptyMetrics()");
   run("measurements").drag.push({at:500,value:1.75});
   run("measurements").stamps.push(10,110,500,520);

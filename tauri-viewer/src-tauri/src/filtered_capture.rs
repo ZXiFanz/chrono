@@ -260,6 +260,18 @@ fn frame_iteration(frame: &Direct3D11CaptureFrame) -> Result<u64> {
 // 开发者面板与 CHRONO_GLASS_PROBE 各自消费统计，互不清零对方的数据。
 pub(crate) static MEASURE_GLASS: AtomicBool = AtomicBool::new(false);
 
+// GPU time is included in native time. Derive each latency from the same frame.
+fn stage_latency(s: &[i64; 7]) -> Option<i64> {
+    let elapsed = s[2].checked_add(s[4])?.checked_add(s[5])?.checked_add(s[6])?;
+    (elapsed >= 0 && s[4] >= 0).then_some(elapsed)
+}
+
+#[test]
+fn probe_excludes_invalid_ipc_and_does_not_double_count_gpu() {
+    assert_eq!(stage_latency(&[7, 9000, 400, 250, 900, 100, 0]), Some(1400));
+    assert_eq!(stage_latency(&[8, 0, 400, 250, -10, 10, 100]), None);
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct GlassMetrics {
     raw_fps: f64,
@@ -322,7 +334,6 @@ struct Shared {
     age_sum_us: AtomicUsize,
     age_max_us: AtomicUsize,
     age_n: AtomicUsize,
-    paint_latencies: Mutex<Vec<u32>>,
     paint_gaps: Mutex<Vec<u32>>,
     paint_stages: Mutex<Vec<[i64; 7]>>,
 }
@@ -341,7 +352,6 @@ impl Stream {
             age_sum_us: AtomicUsize::new(0),
             age_max_us: AtomicUsize::new(0),
             age_n: AtomicUsize::new(0),
-            paint_latencies: Mutex::new(Vec::new()),
             paint_gaps: Mutex::new(Vec::new()),
             paint_stages: Mutex::new(Vec::new()),
         });
@@ -360,7 +370,7 @@ impl Stream {
         self.0.metrics.lock().map(|mut stats| stats.drain()).unwrap_or_default()
     }
 
-    pub fn record_paints(&self, painted: usize, paint_gap: usize, latencies: Vec<u32>, gaps: Option<Vec<u32>>, stages: Option<Vec<[i64; 7]>>) {
+    pub fn record_paints(&self, painted: usize, paint_gap: usize, gaps: Option<Vec<u32>>, stages: Option<Vec<[i64; 7]>>) {
         self.0.painted.fetch_add(painted, Relaxed);
         self.0.paint_gap.fetch_max(paint_gap, Relaxed);
         if let Some(stages) = stages {
@@ -372,11 +382,6 @@ impl Stream {
             let mut samples = self.0.paint_gaps.lock().unwrap();
             let remaining = 2048usize.saturating_sub(samples.len());
             samples.extend(gaps.into_iter().take(remaining));
-        }
-        if !latencies.is_empty() {
-            let mut samples = self.0.paint_latencies.lock().unwrap();
-            let remaining = 1024usize.saturating_sub(samples.len());
-            samples.extend(latencies.into_iter().take(remaining));
         }
     }
 
@@ -453,8 +458,8 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
     let mut timed_frames = 0u64;
     let mut limited = 0u64;
     // 抓屏延迟：WGC 交付的这帧，距离它被系统合成已经过去多久
-    let mut cap_age_sum_ms = 0u64;
-    let mut cap_age_peak_ms = 0u64;
+    let mut cap_age_sum_ticks = 0i64;
+    let mut cap_age_peak_ticks = i64::MIN;
     let mut cap_age_n = 0u64;
     let mut cap_err: u32 = 0;
     while !shared.stop.load(Relaxed) && unsafe { IsWindow(Some(hwnd)).as_bool() } {
@@ -511,7 +516,10 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                     return Err(windows::core::Error::new(HRESULT(0x80004005u32 as i32), "Capture size changed"));
                 }
                 if frame_iteration(&frame)? >= iteration {
-                    let dequeued_at = trace.as_ref().map(|_| now_100ns());
+                    // The WGC timestamp is used for pacing only. Measure delivery from
+                    // the native dequeue point on the clock calibrated with the webview.
+                    let measure = MEASURE_GLASS.load(Relaxed);
+                    let dequeued_at = if measure || trace.is_some() { now_100ns() } else { -1 };
                     let captured_at = match frame.SystemRelativeTime() {
                         Ok(t) => t.Duration,
                         Err(e) => { cap_err = e.code().0 as u32; -1 }
@@ -525,15 +533,14 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                         }
                         continue;
                     }
-                    if trace.is_some() {
-                        let capture_age_ms = if captured_at >= 0 { ((now_100ns() - captured_at) / 10_000).max(0) as u64 } else { 0 };
-                        cap_age_sum_ms += capture_age_ms;
-                        cap_age_peak_ms = cap_age_peak_ms.max(capture_age_ms);
+                    if trace.is_some() && captured_at >= 0 {
+                        let age = dequeued_at - captured_at;
+                        cap_age_sum_ticks += age;
+                        cap_age_peak_ticks = cap_age_peak_ticks.max(age);
                         cap_age_n += 1;
                     }
                     let surface: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
                     let texture: ID3D11Texture2D = unsafe { surface.GetInterface()? };
-                    let measure = MEASURE_GLASS.load(Relaxed);
                     let t_gpu = (measure || trace.is_some()).then(Instant::now);
                     gpu.frame(&context, &texture, &mut pixels)?;
                     let gpu_us = t_gpu.map(|t| t.elapsed().as_micros() as u64).unwrap_or(0);
@@ -553,12 +560,12 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                         for value in header { packet.extend_from_slice(&value.to_le_bytes()); }
                         frame_number += 1;
                         packet.extend_from_slice(&frame_number.to_le_bytes());
-                        packet.extend_from_slice(&captured_at.to_le_bytes());
+                        packet.extend_from_slice(&dequeued_at.to_le_bytes());
                         packet.extend_from_slice(&pixels);
-                        if let Some(dequeued) = dequeued_at {
+                        if trace.is_some() {
                             packet.extend_from_slice(&now_100ns().to_le_bytes());
                             packet.extend_from_slice(&(gpu_us as u32).to_le_bytes());
-                            packet.extend_from_slice(&dequeued.to_le_bytes());
+                            packet.extend_from_slice(&captured_at.to_le_bytes());
                         }
                         let produced_at = trace.as_ref().map(|_| Instant::now());
                         *shared.latest.lock().unwrap() = Some((packet, produced_at));
@@ -580,20 +587,20 @@ fn run(hwnd: HWND, div: u32, shared: &Shared) -> Result<()> {
                 let age_n = shared.age_n.swap(0, Relaxed).max(1);
                 let age_avg_ms = shared.age_sum_us.swap(0, Relaxed) as f64 / age_n as f64 / 1000.0;
                 let age_max_ms = shared.age_max_us.swap(0, Relaxed) as f64 / 1000.0;
-                let mut latencies = std::mem::take(&mut *shared.paint_latencies.lock().unwrap());
+                let stages = std::mem::take(&mut *shared.paint_stages.lock().unwrap());
+                let mut latencies: Vec<_> = stages.iter().filter_map(stage_latency).collect();
                 latencies.sort_unstable();
                 let percentile = |percent: usize| latencies.get((latencies.len() * percent).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0) as f64 / 1000.0;
                 let _ = writeln!(trace.as_mut().unwrap(), "{:.3}s, produced={produced}, delivered={delivered}, painted={painted}, peak_gap_ms={peak_gap_ms:.1}, age_avg_ms={age_avg_ms:.1}, age_max_ms={age_max_ms:.1}, cap_age_avg_ms={}, cap_age_max_ms={}, cap_err=0x{:X}, gpu_avg_us={}, gpu_peak_us={gpu_us_peak}, repeated={repeated}, raw={raw}, limited={limited}, hwnd={:?}",
-                    report.elapsed().as_secs_f64(), cap_age_sum_ms / cap_age_n.max(1), cap_age_peak_ms, cap_err, gpu_us_total / n, hwnd.0);
-                let _ = writeln!(trace.as_mut().unwrap(), "capture_to_canvas n={}, p50_ms={:.2}, p95_ms={:.2}, max_ms={:.2}", latencies.len(), percentile(50), percentile(95), percentile(100));
+                    report.elapsed().as_secs_f64(), cap_age_sum_ticks as f64 / cap_age_n.max(1) as f64 / 10000., if cap_age_n > 0 { cap_age_peak_ticks as f64 / 10000. } else { f64::NAN }, cap_err, gpu_us_total / n, hwnd.0);
+                let _ = writeln!(trace.as_mut().unwrap(), "dequeue_to_canvas n={}, invalid={}, p50_ms={:.2}, p95_ms={:.2}, max_ms={:.2}", latencies.len(), stages.len() - latencies.len(), percentile(50), percentile(95), percentile(100));
                 // 保留逐帧间隔，离线统计可直接拼接各段，不能用秒均 FPS 推算 1% Low。
                 let gaps = std::mem::take(&mut *shared.paint_gaps.lock().unwrap());
                 let _ = writeln!(trace.as_mut().unwrap(), "paint_intervals_us={gaps:?}");
-                let stages = std::mem::take(&mut *shared.paint_stages.lock().unwrap());
                 let _ = writeln!(trace.as_mut().unwrap(), "stages_us_seq_capture_native_gpu_ipc_wait_paint={stages:?}");
                 produced = 0;
                 gpu_us_total = 0; gpu_us_peak = 0; repeated = 0; timed_frames = 0; limited = 0;
-                cap_age_sum_ms = 0; cap_age_peak_ms = 0; cap_age_n = 0; cap_err = 0;
+                cap_age_sum_ticks = 0; cap_age_peak_ticks = i64::MIN; cap_age_n = 0; cap_err = 0;
                 report = Instant::now();
             }
             // 在交付后、等待下一帧前枚举窗口，提前一拍检查过滤列表。

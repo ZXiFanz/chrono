@@ -41,6 +41,106 @@ class TestBackupWorker(unittest.TestCase):
         self.assertTrue(recent.exists())
         self.assertTrue(other.exists())
 
+    def test_daily_rotation_preserves_unowned_entries_and_current_after_clock_rollback(self):
+        self.backups.mkdir()
+        names = ("chrono-report.db", "chrono-20260229.db", "chrono-20260431.db",
+                 "chrono-20261301.db", "chrono-00000101.db", "chrono-20000101.DB",
+                 "chrono-20260101.db-wal", "chrono-preprune-20261201-020304-000005.db")
+        for name in names:
+            (self.backups / name).write_bytes(b"keep")
+        folder = self.backups / "chrono-20250101.db"
+        folder.mkdir()
+        linked = self.backups / "chrono-20240101.db"
+        os.link(self.backups / names[0], linked)
+        for stamp in ("20261220", "20261221", "20261212"):
+            current = tracker_backup.backup_database(self.db, self.backups, keep=2, stamp=stamp)
+        self.assertTrue(Path(current).is_file())
+        self.assertTrue((self.backups / "chrono-20261221.db").exists())
+        self.assertFalse((self.backups / "chrono-20261220.db").exists())
+        self.assertTrue(folder.is_dir())
+        self.assertTrue(linked.samefile(self.backups / names[0]))
+        for name in names:
+            self.assertEqual((self.backups / name).read_bytes(), b"keep")
+        with self.assertRaises(ValueError):
+            tracker_backup.backup_database(self.db, self.backups, stamp="20260229")
+
+    def test_daily_rejects_linked_destination_and_protects_stale_linked_temps(self):
+        self.backups.mkdir()
+        other = self.backups / "personal.db"
+        other.write_bytes(b"keep")
+        target = self.backups / "chrono-20261213.db"
+        stale = self.backups / ".chrono-ax_32k9g.tmp"
+        os.link(other, target)
+        os.link(other, stale)
+        os.utime(stale, (1000000000, 1000000000))
+        with self.assertRaises(OSError):
+            tracker_backup.backup_database(self.db, self.backups, stamp="20261213")
+        self.assertTrue(stale.samefile(other))
+        self.assertTrue(target.samefile(other))
+        self.assertEqual(other.read_bytes(), b"keep")
+
+    def test_no_write_through_linked_backup_directory(self):
+        outside = self.db.parent / "outside"
+        outside.mkdir()
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(self.backups))
+        else:
+            self.backups.symlink_to(outside, target_is_directory=True)
+        try:
+            with self.assertRaises(OSError):
+                tracker_backup.backup_database(self.db, self.backups)
+            with self.assertRaises(OSError):
+                tracker_backup.backup_before_prune(self.db, self.backups / "nested")
+            self.assertEqual(list(outside.iterdir()), [])
+        finally:
+            if os.name == "nt":
+                self.backups.rmdir()
+            else:
+                self.backups.unlink()
+
+    def test_fresh_preprune_snapshot_under_writer_lock_and_independent_rotation(self):
+        daily = Path(tracker_backup.backup_database(self.db, self.backups, stamp="20261213"))
+        manual = self.backups / "chrono-preprune-20261213-250000-000000.db"
+        manual.write_bytes(b"keep")
+        snapshots = []
+        with mock.patch.object(tracker_backup, "datetime", wraps=datetime) as clock:
+            for index, point in enumerate((self.now, self.now + timedelta(seconds=1),
+                                           self.now - timedelta(days=1)), start=1):
+                clock.now.return_value = point
+                self.conn.execute("INSERT INTO usage_log(process_name,started_at,ended_at,duration_s) "
+                                  "VALUES('reader.exe', '2020-01-01T10:00:00', '2020-01-01T10:00:01', 1)")
+                self.conn.commit()
+                self.conn.execute("BEGIN IMMEDIATE")
+                try:
+                    path = Path(tracker_backup.backup_before_prune(self.db, self.backups))
+                finally:
+                    self.conn.rollback()
+                with closing(sqlite3.connect(path)) as snapshot:
+                    self.assertEqual(snapshot.execute("PRAGMA quick_check").fetchone(), ("ok",))
+                    self.assertEqual(snapshot.execute("SELECT COUNT(*) FROM usage_log").fetchone(), (index,))
+                snapshots.append(path)
+            with self.assertRaises(FileExistsError):
+                tracker_backup.backup_before_prune(self.db, self.backups)
+        tracker_backup.backup_database(self.db, self.backups, keep=1, stamp="20261213")
+        self.assertEqual([p.exists() for p in snapshots], [False, True, True])
+        self.assertEqual(manual.read_bytes(), b"keep")
+        with closing(sqlite3.connect(daily)) as snapshot:
+            self.assertEqual(snapshot.execute("SELECT COUNT(*) FROM usage_log").fetchone(), (0,))
+
+    def test_preprune_failure_never_rotates_good_snapshots(self):
+        self.backups.mkdir()
+        for date in ("20261210", "20261211"):
+            (self.backups / f"chrono-preprune-{date}-100000-000001.db").write_bytes(b"keep")
+        existing = set(self.backups.iterdir())
+        with mock.patch.object(tracker_backup.tempfile, "NamedTemporaryFile",
+                               side_effect=OSError(28, "disk full")), self.assertRaises(OSError):
+            tracker_backup.backup_before_prune(self.db, self.backups)
+        with mock.patch.object(tracker_backup, "_valid_snapshot", return_value=False), \
+                self.assertRaises(sqlite3.DatabaseError):
+            tracker_backup.backup_before_prune(self.db, self.backups)
+        self.assertEqual(set(self.backups.iterdir()), existing)
+
     def finish(self):
         self.worker._thread.join(5)
         self.assertFalse(self.worker._thread.is_alive())

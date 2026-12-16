@@ -42,14 +42,6 @@ $binaries = Find-PackageBinaries $root $Artifacts
 $tracker = $binaries.Tracker
 $viewer = $binaries.Viewer
 $loader = Join-Path (Split-Path -Parent $viewer) 'WebView2Loader.dll'
-if (-not (Test-Path -LiteralPath $loader -PathType Leaf)) { throw "缺少 $loader，无法打包。" }
-foreach ($binary in $tracker, $viewer) {
-    $info = (Get-Item -LiteralPath $binary).VersionInfo
-    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version) {
-        throw "$binary 版本与 $version 不符，请重新构建。"
-    }
-}
-
 Write-Host "[1/4] tracker = $tracker"
 Write-Host "      viewer  = $viewer"
 

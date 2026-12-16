@@ -141,6 +141,19 @@ function Get-UpdateHash([string]$Path) {
     finally { $sha.Dispose(); $stream.Dispose() }
 }
 
+# 向导与单独运行的更新包都由此脚本替换文件。使用独立的目录锁，避免与父进程互锁。
+$lockPath = Join-Path $target '.chrono-update.lock'
+try {
+    $updateLock = [IO.FileStream]::new($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite,
+        [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+} catch {
+    if (($_.Exception.GetBaseException().HResult -band 65535) -in 32, 33, 80, 183) {
+        throw '该目录已有更新任务，请等待完成后重试。'
+    }
+    throw
+}
+
+try {
 $trackerPath = Join-Path $target 'chrono-tracker.exe'
 $viewerPath = Join-Path $target 'chrono-viewer.exe'
 
@@ -263,3 +276,6 @@ Write-Host ""
 Write-Host "更新完成。使用记录（chrono.db）没有被改动。" -ForegroundColor Cyan
 Write-Host "这个更新包现在可以删掉了。" -ForegroundColor Gray
 Write-Host ""
+} finally {
+    $updateLock.Dispose()
+}

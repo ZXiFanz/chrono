@@ -43,16 +43,8 @@ $Out = Initialize-PackageDirectory $Out @(
 Copy-Item -LiteralPath $tracker -Destination (Join-Path $Out 'chrono-tracker.exe')
 Copy-Item -LiteralPath $viewer -Destination (Join-Path $Out 'chrono-viewer.exe')
 
-# 用 MinGW/GNU 工具链编出来的 viewer 是动态链接 WebView2Loader.dll 的（MSVC 版静态链进去）。
-# 有就一起打进去，update.ps1 会跟着拷；没有就说明是 MSVC 版，跳过。
 $loader = Join-Path (Split-Path -Parent $viewer) 'WebView2Loader.dll'
-$packagedLoader = Join-Path $Out 'WebView2Loader.dll'
-if (Test-Path -LiteralPath $loader) {
-    Copy-Item -LiteralPath $loader -Destination $packagedLoader
-    Write-Host '[0/3] 已带上 WebView2Loader.dll（GNU 版 viewer 需要）'
-} elseif (Test-Path -LiteralPath $packagedLoader) {
-    Remove-Item -LiteralPath $packagedLoader
-}
+Copy-Item -LiteralPath $loader -Destination (Join-Path $Out 'WebView2Loader.dll')
 
 $utf8bom = New-Object System.Text.UTF8Encoding($true)
 [IO.File]::WriteAllText((Join-Path $Out 'uninstall.ps1'), [IO.File]::ReadAllText((Join-Path $root 'packaging\uninstall.ps1')), $utf8bom)

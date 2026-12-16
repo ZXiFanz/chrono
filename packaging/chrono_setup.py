@@ -4,6 +4,9 @@
 逻辑与之前一致：新装/升级、保留记录、快捷方式、后台线程执行、可重试。
 """
 
+from contextlib import contextmanager
+import ctypes
+import hashlib
 import os
 from pathlib import Path
 import queue
@@ -22,7 +25,7 @@ TRACKER = 'chrono-tracker.exe'
 VIEWER = 'chrono-viewer.exe'
 CONFIG = 'chrono_config.json'
 APP_KEY = r'Software\Chrono'
-VERSION = 'v0.1.5'
+VERSION = 'v0.1.5.1'
 
 
 # ---------------------------------------------------------------- 配色与尺寸
@@ -268,6 +271,28 @@ def is_installation(target):
     return (target / TRACKER).is_file() and (target / VIEWER).is_file()
 
 
+@contextmanager
+def setup_lock(target):
+    """Hold the named handle for the entire wizard job, including shortcuts and launch."""
+    path = os.path.normcase(str(target.resolve()))
+    name = 'Global\\ChronoSetup-' + hashlib.sha256(path.encode('utf-8')).hexdigest()
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p)
+    create.restype = ctypes.c_void_p
+    # The handle's lifetime is the lock. Never wait or take ownership.
+    ctypes.set_last_error(0)
+    handle = create(None, False, name)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            raise ValueError('该目录已有安装任务，请等待完成后重试。')
+        yield
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
 def install(target, payload=PAYLOAD):
     """Install or upgrade binaries. Return whether this was a new installation."""
     if not target.is_absolute() or target == Path(target.anchor):
@@ -335,6 +360,7 @@ def main():
     mode = tk.StringVar(value='')
     hint = tk.StringVar(value='')
     done = False
+    busy = False
 
     title_font = tkfont.Font(family=UI, size=17, weight='bold')
     sub_font = tkfont.Font(family=UI, size=10)
@@ -416,6 +442,9 @@ def main():
 
     def set_busy(running):
         """Freeze the form while the worker runs; also swallow the close request."""
+        nonlocal busy
+        busy = running
+        button.set_enabled(not running)
         browse_button.configure(state="normal" if not running else "disabled",
                                 bg="#f5f5f7" if not running else "#f0f0f3",
                                 fg=INK_SOFT if not running else DISABLED_FG)
@@ -513,7 +542,7 @@ def main():
             button.focus_set()
 
     def apply():
-        if not button.enabled:
+        if busy or done or not button.enabled:
             return
         selected = directory.get().strip().strip('"')
         if not selected or not Path(selected).is_absolute():
@@ -530,13 +559,17 @@ def main():
 
         def run():
             try:
-                work(target, options, results)
+                with setup_lock(target):
+                    work(target, options, results)
             except Exception as exc:  # never leave the form frozen on a surprise
                 results.put(('install', str(exc)))
 
         set_busy(True)
         status.set('正在升级 Chrono…' if upgrading else '正在安装 Chrono…')
-        threading.Thread(target=run, daemon=True).start()
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError as exc:
+            results.put(('install', str(exc)))
         await_result(results)
 
     def set_pill(text):

@@ -47,10 +47,13 @@ function captureSummary(data: NativeMetrics | null, at: number, ms: number, elap
     processed += item.processed;
     repeated += item.repeated;
     limited += item.limited;
-    raw += item.raw_fps * sample.ms;
-    duration += sample.ms;
+    // A newly opened stream has no previous sample time.
+    if (item.raw_fps > 0 || item.processed + item.limited === 0) {
+      raw += item.raw_fps * sample.ms;
+      duration += sample.ms;
+    }
   }
-  return { processed, repeated, limited, gpu_us: gpu / processed, raw_fps: raw / duration };
+  return { processed, repeated, limited, gpu_us: gpu / Math.max(processed, 1), raw_fps: duration ? raw / duration : null };
 }
 
 export function bindDiagnosticsSettings() {
@@ -188,7 +191,7 @@ async function tick() {
         reportReady = true;
         frozen = true;
         updateControls();
-        setText("dev-status", "30 秒测试完成 · 已冻结报告");
+        setText("dev-status", frames.count < 100 ? "30 秒测试完成 · 有效间隔不足 100，无法计算 1% Low" : "30 秒测试完成 · 已冻结报告");
       }
     }
     renderPanel();
@@ -199,7 +202,7 @@ async function tick() {
 }
 
 const fields = [
-  ["玻璃绘制", "FPS"], ["捕获到画布 P95", "ms"], ["最长绘制间隔", "ms"],
+  ["玻璃绘制", "FPS"], ["出队到画布 P95", "ms"], ["最长绘制间隔", "ms"],
   ["拖动对齐 P95", "ms"], ["GPU 处理含回读", "ms"], ["跳过 / 处理帧", ""],
   ["主进程 CPU", "%"], ["主进程内存", "MiB"], ["汇总往返含 IPC", "ms"],
   ["原生捕获", "FPS"], ["主动限帧丢弃", "帧"],
@@ -277,7 +280,7 @@ export function initDiagnostics() {
     <section id="dev-panel" hidden aria-label="性能监视器">
       <div class="dev-row"><strong>性能监视器</strong><span id="dev-mode"></span><button id="dev-close" aria-label="收起监视器">×</button></div>
       <div class="dev-row">
-        <select id="dev-series" aria-label="曲线指标"><option value="fps">玻璃帧率</option><option value="latency">更新延迟 P95</option><option value="gap">最长绘制间隔</option></select>
+        <select id="dev-series" aria-label="曲线指标"><option value="fps">玻璃帧率</option><option value="latency">出队到画布 P95</option><option value="gap">最长绘制间隔</option></select>
         <span id="dev-scale"></span>
         <select id="dev-window" aria-label="历史范围"><option value="30">近 30 秒</option><option value="60">近 60 秒</option></select>
       </div>

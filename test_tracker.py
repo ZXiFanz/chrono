@@ -521,14 +521,15 @@ class TestSamplingBoundaries(unittest.TestCase):
                 now = start + timedelta(seconds=n)
                 tracker.sample_activity(conn, state, now, now-timedelta(seconds=1), watch, 0)
             self.assertEqual(fg.call_count, 4)
-        self.assertEqual(conn.execute("SELECT duration_s FROM usage_log ORDER BY id").fetchall(), [(1,), (1,)])
+        self.assertEqual(conn.execute("SELECT duration_s FROM usage_log ORDER BY id").fetchall(), [(0,), (1,)])
 
     def test_idle_input_failure_and_tick_wrap(self):
         def read(ptr):
             ptr._obj.dwTime = 0xfffffc18
             return 1
         with mock.patch.object(tracker.ctypes.windll.user32, "GetLastInputInfo", return_value=0):
-            self.assertEqual(tracker.get_idle_seconds(), tracker.IDLE_LIMIT)
+            with self.assertRaises(OSError):
+                tracker.get_idle_seconds()
         with mock.patch.object(tracker.ctypes.windll.user32, "GetLastInputInfo", side_effect=read), \
                 mock.patch.object(tracker._kernel32, "GetTickCount64", return_value=2**32 + 1000):
             self.assertEqual(tracker.get_idle_seconds(), 2)

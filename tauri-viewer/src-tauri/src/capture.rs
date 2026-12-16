@@ -185,7 +185,7 @@ pub fn backdrop_clock() -> (f64, bool, bool, bool) {
 #[tauri::command]
 pub async fn backdrop_live_frame(
     window: tauri::Window, width_div: u32, painted: Option<usize>, paint_gap_micros: Option<usize>,
-    wait_for_frame: bool, paint_latencies: Option<Vec<u32>>, paint_gaps: Option<Vec<u32>>,
+    wait_for_frame: bool, paint_gaps: Option<Vec<u32>>,
     paint_stages: Option<Vec<[i64; 7]>>,
 ) -> Result<tauri::ipc::Response, String> {
     let stream = {
@@ -198,7 +198,7 @@ pub async fn backdrop_live_frame(
     };
     if let Some(painted) = painted {
         stream.record_paints(painted, paint_gap_micros.unwrap_or_default(),
-            paint_latencies.unwrap_or_default(), paint_gaps, paint_stages);
+            paint_gaps, paint_stages);
     }
     let bytes = if wait_for_frame { stream.wait_for_frame().await? } else { stream.take()?.unwrap_or_default() };
     Ok(tauri::ipc::Response::new(bytes))

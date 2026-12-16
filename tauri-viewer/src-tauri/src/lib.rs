@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 struct Config {
     friendly: HashMap<String, String>,
     hidden: Vec<String>,
@@ -129,7 +130,31 @@ fn read_config() -> Config {
         Ok(t) => t,
         Err(_) => return fallback,
     };
-    serde_json::from_str(&text).unwrap_or(fallback)
+    parse_config(&text, fallback)
+}
+
+fn parse_config(text: &str, mut fallback: Config) -> Config {
+    // Preserve exclusion rules when older or partial configs omit unrelated lists.
+    let Ok(mut json) = serde_json::from_str::<serde_json::Value>(text) else { return fallback };
+    if let Some(hidden) = json.get("hidden").and_then(|h| h.as_array()) {
+        fallback.hidden = hidden.iter().filter_map(|s| s.as_str()).map(str::to_lowercase).collect();
+    }
+    if let Some(fields) = json.as_object_mut() {
+        fields.remove("hidden");
+    }
+    let mut parsed = serde_json::from_value::<Config>(json).unwrap_or_default();
+    parsed.hidden = fallback.hidden;
+    parsed
+}
+
+#[test]
+fn exclusion_survives_partial_config() {
+    let fallback = || Config {hidden: vec!["self.exe".into()], ..Config::default()};
+    for s in [r#"{"hidden":["Private.EXE"]}"#, r#"{"hidden":["Private.EXE"],"games":false}"#] {
+        assert_eq!(parse_config(s, fallback()).hidden, ["private.exe"]);
+    }
+    assert_eq!(parse_config("{}", fallback()).hidden, ["self.exe"]);
+    assert!(parse_config(r#"{"hidden":[]}"#, fallback()).hidden.is_empty());
 }
 
 #[tauri::command(async)]
@@ -226,20 +251,11 @@ fn open_release_page() -> Result<(), String> {
     Ok(())
 }
 
-fn desktop_dir() -> Option<std::path::PathBuf> {
-    let up = std::env::var("USERPROFILE").ok()?;
-    let d = std::path::Path::new(&up).join("Desktop");
-    if d.is_dir() {
-        Some(d)
-    } else {
-        None
-    }
-}
-
 /// 一键卸载（**保留记录**）：关掉开机自启、清理快捷方式并停止后台。
 /// 记录（chrono.db）和整个文件夹都留着 —— 想彻底删就自己删文件夹（exe 自己删不掉自己）。
 #[tauri::command(async)]
-fn uninstall_soft() -> Result<String, String> {
+fn uninstall_soft(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
     database_source()?.require_local()?;
     let mut done: Vec<String> = Vec::new();
     let tracker = tracker_exe_path()?;
@@ -261,7 +277,7 @@ fn uninstall_soft() -> Result<String, String> {
             done.push("已删掉开始菜单快捷方式".to_string());
         }
     }
-    if let Some(d) = desktop_dir() {
+    if let Ok(d) = app.path().desktop_dir() {
         let lnk = d.join("Chrono 屏幕时间.lnk");
         if remove_owned_shortcut(&lnk, &viewer)? {
             done.push("已删掉桌面图标".to_string());
@@ -289,9 +305,9 @@ fn remove_owned_shortcut(path: &std::path::Path, owner: &std::path::Path) -> Res
     manage_shortcut(path, owner, "remove")
 }
 
-/// 卸载并**连记录一起删除**：上面那些 + 删掉 chrono.db（含 -wal/-shm）和自动备份目录。
+/// 卸载并清理本安装的记录文件及可识别的自动快照。
 #[tauri::command(async)]
-fn uninstall_purge() -> Result<String, String> {
+fn uninstall_purge(app: tauri::AppHandle) -> Result<String, String> {
     database_source()?.require_local()?;
     let tracker = tracker_exe_path()?;
     let dir = tracker.parent().ok_or("无法定位安装目录")?;
@@ -299,36 +315,146 @@ fn uninstall_purge() -> Result<String, String> {
     if std::path::Path::new(&db) != dir.join("chrono.db") {
         return Err("查看器连接到了外部或开发数据库，无法从这里删除记录。".into());
     }
-    purge_records(dir, uninstall_soft)
+    purge_records(dir, || uninstall_soft(app))
+}
+
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return true; }
+    }
+    meta.file_type().is_symlink()
+}
+
+#[cfg(windows)]
+fn single_link(path: &std::path::Path) -> std::io::Result<bool> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    // 普通硬链接不带重解析标志，查询 FILE_STANDARD_INFO 才能区分。
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileStandardInfo {
+        allocation_size: i64,
+        end_of_file: i64,
+        number_of_links: u32,
+        delete_pending: u8,
+        directory: u8,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandleEx(handle: *mut std::ffi::c_void, class: i32,
+            info: *mut FileStandardInfo, size: u32) -> i32;
+    }
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const STANDARD_INFO: i32 = 1;
+    let file = std::fs::File::options().access_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+    let mut info = FileStandardInfo::default();
+    let ok = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), STANDARD_INFO,
+        &mut info, std::mem::size_of::<FileStandardInfo>() as u32) };
+    if ok == 0 { return Err(std::io::Error::last_os_error()); }
+    Ok(info.number_of_links == 1)
+}
+
+// 缺失的文件无需删除。无法核实、目录、链接和重解析点都要保留。
+fn plain_record_file(path: &std::path::Path) -> Result<bool, String> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("无法检查 {}，已停止清理（{e}）", path.display())),
+    };
+    let plain = meta.is_file() && !is_link(&meta);
+    #[cfg(windows)]
+    let plain = plain && single_link(path).unwrap_or(false);
+    #[cfg(unix)]
+    let plain = plain && std::os::unix::fs::MetadataExt::nlink(&meta) == 1;
+    if !plain { return Err(format!("无法确认 {} 为独立普通文件，已保留并停止清理。", path.display())); }
+    Ok(true)
+}
+
+fn snapshot_name(name: &str) -> bool {
+    // 与 tracker_backup.py 的两种快照名称一致，仅接受真实日历日期。
+    fn digits(s: &str, len: usize) -> bool {
+        s.len() == len && s.bytes().all(|c| c.is_ascii_digit())
+    }
+    let Some(stem) = name.strip_prefix("chrono-").and_then(|s| s.strip_suffix(".db")) else {
+        return false;
+    };
+    let date = if let Some(stamp) = stem.strip_prefix("preprune-") {
+        let Some((date, rest)) = stamp.split_once('-') else { return false };
+        let Some((time, micros)) = rest.split_once('-') else { return false };
+        if !digits(time, 6) || !digits(micros, 6)
+            || &time[..2] >= "24" || &time[2..4] >= "60" || &time[4..] >= "60" { return false; }
+        date
+    } else {
+        stem
+    };
+    if !digits(date, 8) { return false; }
+    let year = date[..4].parse::<u32>().unwrap();
+    let month = date[4..6].parse::<u32>().unwrap();
+    let day = date[6..].parse::<u32>().unwrap();
+    let last = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    year != 0 && (1..=last).contains(&day)
+}
+
+fn purge_backups(dir: &std::path::Path, deleted: &mut usize) -> bool {
+    let meta = match dir.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if !meta.is_dir() || is_link(&meta) { return false; }
+    let Ok(entries) = dir.read_dir() else { return false };
+    let mut clean = true;
+    for entry in entries {
+        let Ok(entry) = entry else { clean = false; continue };
+        let path = entry.path();
+        if entry.file_name().to_str().is_some_and(snapshot_name)
+            && plain_record_file(&path) == Ok(true)
+            && std::fs::remove_file(&path).is_ok() {
+            *deleted += 1;
+        } else {
+            clean = false;
+        }
+    }
+    // 仅允许移除空目录，即使检查后有人放入了新文件，也不会递归删除。
+    clean && std::fs::remove_dir(dir).is_ok()
 }
 
 fn purge_records(dir: &std::path::Path, stop: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
     // 与启动请求串行化。先持久暂停，清理中断时也不能自动恢复采集。
     #[cfg(windows)]
     let _guard = config_mutex::Guard::acquire()?;
-    set_recording(&dir.join("chrono_config.json"), false)?;
+    if dir.ancestors().any(|p| !matches!(p.symlink_metadata(), Ok(m) if m.is_dir() && !is_link(&m))) {
+        return Err("无法确认安装目录，已停止清理。".into());
+    }
+    let config = dir.join("chrono_config.json");
+    plain_record_file(&config)?;
+    set_recording(&config, false)?;
     let mut msg = stop()?;
 
-    let mut n = 0;
+    // 先整体检查主库及其边车文件，遇到链接时不拆散这一组。
+    let mut files = Vec::new();
     for name in ["chrono.db", "chrono.db-wal", "chrono.db-shm"] {
-        let f = dir.join(name);
-        if f.exists() {
-            if std::fs::remove_file(&f).is_ok() {
-                n += 1;
-            } else {
-                return Err(format!("{name} 删除失败（可能还被占用），已停止清理。"));
-            }
-        }
+        let path = dir.join(name);
+        if plain_record_file(&path)? { files.push(path); }
     }
-    let bak = dir.join("_backup_db_auto");
-    if bak.is_dir() {
-        // 删成功才算一项，别把失败也报成"已删除"
-        match std::fs::remove_dir_all(&bak) {
-            Ok(_) => n += 1,
-            Err(e) => msg.push_str(&format!("；备份目录删不掉（{}）", e)),
-        }
+    for path in &files {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("{} 删除失败，已停止清理（{e}）。", path.display()))?;
     }
-    msg.push_str(&format!("；已删除记录文件 {n} 项"));
+    let mut deleted = files.len();
+    let clean = purge_backups(&dir.join("_backup_db_auto"), &mut deleted);
+    msg.push_str(&format!("；已删除记录文件 {deleted} 项"));
+    if !clean {
+        msg.push_str("；_backup_db_auto 存在未识别、受保护或无法删除的项目，可能仍有记录，请手动核对。");
+    }
     Ok(msg)
 }
 
@@ -805,6 +931,60 @@ mod config_tests {
     use std::fs;
 
     #[test]
+    fn backup_names_require_real_dates_and_exact_preprune_times() {
+        for name in ["chrono-20240229.db", "chrono-20000229.db",
+                     "chrono-preprune-20261130-235959-999999.db"] {
+            assert!(super::snapshot_name(name), "{name}");
+        }
+        for name in ["chrono-19000229.db", "chrono-20260229.db", "chrono-20260931.db",
+                     "chrono-20260100.db", "chrono-00000101.db", "chrono-20261301.db",
+                     "chrono-manual.db", "chrono-20261213.DB", "chrono-２０２６１２１３.db",
+                     "chrono-preprune-20261214-246000-123456.db", "chrono-preprune-20261214-120060-123456.db",
+                     "chrono-preprune-20261214-120000-12345.db", "chrono-20261201.db.bak"] {
+            assert!(!super::snapshot_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn purge_keeps_linked_files_user_files_and_subdirectories_and_reports_leftovers() {
+        let dir = std::env::temp_dir().join(format!("chrono-purge-backup-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();
+        let bak = dir.join("_backup_db_auto");
+        fs::create_dir(&bak).unwrap();
+        let folder = bak.join("chrono-20261120.db");
+        fs::create_dir(&folder).unwrap();
+        let private = folder.join("chrono-20261212.db");
+        let manual = bak.join("chrono-manual.db");
+        let invalid = bak.join("chrono-20260229.db");
+        let linked = bak.join("chrono-20261121.db");
+        let daily = bak.join("chrono-20261212.db");
+        let before_prune = bak.join("chrono-preprune-20261212-123456-000123.db");
+        let db = dir.join("chrono.db");
+        for path in [&private, &manual, &invalid, &daily, &before_prune, &db] {
+            fs::write(path, b"example").unwrap();
+        }
+        fs::hard_link(&manual, &linked).unwrap();
+        let wal = dir.join("chrono.db-wal");
+        fs::hard_link(&manual, &wal).unwrap();
+        assert!(super::purge_records(&dir, || Ok(String::new())).is_err());
+        assert!(db.exists() && wal.exists() && daily.exists());
+        fs::remove_file(wal).unwrap();
+        let message = super::purge_records(&dir, || Ok(String::new())).unwrap();
+        assert!(message.contains("已删除记录文件 3 项") && message.contains("可能仍有记录"));
+        assert!(!db.exists() && !daily.exists() && !before_prune.exists());
+        for path in [&linked, &manual, &invalid, &private] {
+            assert_eq!(fs::read(path).unwrap(), b"example");
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(folder).unwrap();
+        let message = super::purge_records(&dir, || Ok(String::new())).unwrap();
+        assert!(!message.contains("可能仍有记录") && !bak.exists());
+        fs::remove_file(dir.join("chrono_config.json")).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn purge_pauses_before_stop_and_only_explicit_resume_reenables_recording() {
         let dir = std::env::temp_dir().join(format!("chrono-purge-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -902,6 +1082,7 @@ pub fn run() {
         let has_dashboard = assets.get(&"index.html".into()).is_some_and(|html| {
             let page = String::from_utf8_lossy(&html);
             page.contains(RELEASE_PAGE) && page.contains("release-link") && page.contains("id=\"app\"")
+                    && page.contains(&format!("class=\"set-ver\">v{}", env!("CARGO_PKG_VERSION").replace('+', ".")))
         });
         let has_bundle = |suffix: &str| {
             assets.iter().any(|(path, _)| path.starts_with("/assets/index-") && path.ends_with(suffix))

@@ -46,15 +46,21 @@ if ($pv) {
 $ws = New-Object -ComObject WScript.Shell
 
 $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'ChronoTracker.lnk'
+$dl = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Chrono 屏幕时间.lnk'
 $sc = $ws.CreateShortcut($lnk)
-$sc.TargetPath = Join-Path $dir 'chrono-tracker.exe'
+$dc = $ws.CreateShortcut($dl)
+$tracker = Join-Path $dir 'chrono-tracker.exe'
+$viewer = Join-Path $dir 'chrono-viewer.exe'
+# 在保存任何快捷方式之前同时核对两个目标。
+if (((Test-Path -LiteralPath $lnk) -and $sc.TargetPath -ne $tracker) -or
+    ((Test-Path -LiteralPath $dl) -and $dc.TargetPath -ne $viewer)) {
+    throw '已有快捷方式指向另一份安装，已保留原快捷方式。请先确认原安装目录。'
+}
+$sc.TargetPath = $tracker
 $sc.WorkingDirectory = $dir
 $sc.Description = 'Chrono 屏幕时间记录'
 $sc.Save()
-
-$dl = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Chrono 屏幕时间.lnk'
-$dc = $ws.CreateShortcut($dl)
-$dc.TargetPath = Join-Path $dir 'chrono-viewer.exe'
+$dc.TargetPath = $viewer
 $dc.WorkingDirectory = $dir
 $dc.Save()
 

@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "chrono-viewer"
-version = "0.1.5"
+version = "0.1.5+1"
 dependencies = [
  "miniz_oxide",
  "rusqlite",

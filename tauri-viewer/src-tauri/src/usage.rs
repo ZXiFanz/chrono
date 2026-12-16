@@ -36,7 +36,7 @@ fn query_usage(
     let filter = if name.is_some() { " WHERE process_name COLLATE BINARY = ?3" } else { "" };
     let mut stmt = conn.prepare(&format!(
         "{matching} SELECT process_name, started_at, ended_at, duration_s
-         FROM matching_rows{filter} ORDER BY started_at"
+         FROM matching_rows{filter} ORDER BY started_at, sort_end NULLS LAST"
     ))?;
     let params = rusqlite::params_from_iter([start, end].into_iter().chain(name));
     let rows = stmt.query_map(params, |row| {
@@ -193,16 +193,38 @@ fn usage_index_hint(conn: &Connection, start: &str, end: &str) -> rusqlite::Resu
     })
 }
 
+// 正常采集按时间追加，直接按索引读。导入的乱序大库可能每取一行就要换页，
+// 只在索引前 64 条的行号分散到超过 4096 行时，才先收集行号再顺序回表。
+fn scattered_rows(conn: &Connection, start: &str) -> bool {
+    conn.query_row(
+        "SELECT MAX(r) - MIN(r) > 4096
+            AND NOT EXISTS (SELECT 1 FROM pragma_table_xinfo('usage_log') WHERE name = 'rowid' COLLATE NOCASE)
+         FROM (SELECT rowid AS r FROM usage_log INDEXED BY idx_usage_ended
+               WHERE ended_at > ?1 ORDER BY ended_at LIMIT 64)",
+        [start],
+        |row| row.get(0),
+    ).unwrap_or(false) // 空库或 WITHOUT ROWID 的兼容库沿用原路径。
+}
+
 fn matching_usage_sql(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<String> {
     let index = usage_index_hint(conn, start, end)?;
+    let (source, sort_end) = if index == " INDEXED BY idx_usage_ended" && scattered_rows(conn, start) {
+        // 行号查询改变了回表顺序。同秒记录保留原结束时间索引顺序，旧行仍排最后。
+        (
+            " WHERE rowid IN (SELECT rowid FROM usage_log INDEXED BY idx_usage_ended WHERE ended_at > ?1)".to_owned(),
+            "ended_at",
+        )
+    } else {
+        (format!("{index} WHERE ended_at > ?1"), "NULL")
+    };
     // 旧版本可能写下零跨度但时长为正的行。补回有效末端，使恰好跨日期边界的行也能显示。
     Ok(format!(
         "WITH matching_rows AS (
-            SELECT process_name, started_at, ended_at, duration_s FROM usage_log{index}
-            WHERE ended_at > ?1 AND started_at < ?2 AND ended_at > started_at
+            SELECT process_name, started_at, ended_at, duration_s, {sort_end} AS sort_end
+            FROM usage_log{source} AND started_at < ?2 AND ended_at > started_at
             UNION ALL
             SELECT process_name, started_at,
-                   strftime('%Y-%m-%dT%H:%M:%S', started_at, '+' || duration_s || ' seconds'), duration_s
+                   strftime('%Y-%m-%dT%H:%M:%S', started_at, '+' || duration_s || ' seconds'), duration_s, NULL
             FROM usage_log
             WHERE ended_at <= started_at AND duration_s > 0 AND started_at < ?2
             AND strftime('%Y-%m-%dT%H:%M:%S', started_at, '+' || duration_s || ' seconds') > ?1
@@ -327,6 +349,45 @@ mod usage_tests {
         std::fs::remove_file(wal).unwrap();
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires CHRONO_TEST_WAL_PATH pointing to a synthetic read-only fixture"]
+    fn external_readonly_directory_probe() {
+        let path = std::path::PathBuf::from(std::env::var_os("CHRONO_TEST_WAL_PATH").unwrap());
+        let db = open_external(&path).unwrap();
+        assert!(db.conn.is_readonly(rusqlite::DatabaseName::Main).unwrap());
+        let total: i64 = db.conn.query_row("SELECT SUM(x) FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn scattered_history_preserves_ties_and_legacy_overlap() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE usage_log(process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
+             CREATE INDEX idx_usage_started ON usage_log(started_at);
+             CREATE INDEX idx_usage_ended ON usage_log(ended_at);
+             INSERT INTO usage_log(rowid,process_name,started_at,ended_at,duration_s) VALUES
+               (1, 'old', '2024-01-01T00:00:00', '2024-01-01T00:00:01', 1),
+               (2, 'long', '2026-07-01T00:00:00', '2026-07-01T00:00:30', 30),
+               (3, 'legacy', '2026-07-01T00:00:00', '2026-07-01T00:00:00', 9);",
+        ).unwrap();
+        let (start, end) = ("2026-07-01T00:00:00", "2026-07-02T00:00:00");
+        assert!(!scattered_rows(&db, start));
+        db.execute_batch(
+            "INSERT INTO usage_log(rowid,process_name,started_at,ended_at,duration_s) VALUES
+               (9000, 'short', '2026-07-01T00:00:00', '2026-07-01T00:00:20', 20),
+               (9001, 'cross', '2026-06-30T23:59:55', '2026-07-01T00:00:01', 6),
+               (9002, 'after', '2026-07-02T00:00:00', '2026-07-02T00:00:05', 5);",
+        ).unwrap();
+        assert!(scattered_rows(&db, start));
+        let rows = query_usage(&db, start, end, None).unwrap();
+        let names: Vec<_> = rows.iter().map(|r| r.process_name.as_str()).collect();
+        assert_eq!(names, ["cross", "short", "long", "legacy"]);
+        assert_eq!(query_usage(&db, start, end, Some("short")).unwrap().len(), 1);
+        assert_eq!(usage_days(&db, start, end).unwrap(), [1]);
     }
 
     #[test]

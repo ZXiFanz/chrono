@@ -1032,6 +1032,14 @@ body.trend-on .chart {
   color: var(--faint);
 }
 
+/* 匿名隐藏行：只报个数与总时长，颜色弱化，和可见应用行区分开 */
+.chart-tip .tip-row.tip-hidden {
+  color: var(--faint);
+}
+.chart-tip .tip-row.tip-hidden span:last-child {
+  color: var(--faint);
+}
+
 /* 全部应用列在这里，超出高度就滚轮翻看（滚轮绑在图表上，见 main.ts） */
 .chart-tip .tip-list {
   max-height: 168px;

@@ -35,6 +35,16 @@ function Find-PackageBinaries([string]$Root, [string]$Artifacts) {
             throw "找不到 $binary。请先构建程序，或用 -Artifacts 指定产物目录。"
         }
     }
+    $version = python -B (Join-Path $Root 'tests/verify_version.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Chrono 版本校验失败' }
+    $loader = Join-Path (Split-Path -Parent $viewer) 'WebView2Loader.dll'
+    if (!(Test-Path -LiteralPath $loader -PathType Leaf)) { throw "缺少 $loader，无法打包。" }
+    foreach ($binary in $tracker, $viewer) {
+        $info = (Get-Item -LiteralPath $binary).VersionInfo
+        if ($info.FileVersion.Replace('+','.') -ne $version -or $info.ProductVersion.Replace('+','.') -ne $version) {
+            throw "$binary 版本与 $version 不符，请重新构建。"
+        }
+    }
     Assert-PackageViewer $Root $viewer
     return [pscustomobject]@{ Tracker = $tracker; Viewer = $viewer }
 }
