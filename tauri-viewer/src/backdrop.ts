@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { paintStats } from "./paintStats";
+import { syncRimLight } from "./rim";
 
 const DIV = 8; // 抓屏降采样倍数（模糊也在这张图上算，再放大回去）
 // 4 → 640x360（每帧 900KB 原始像素，120fps 时 IPC 扛不住）；6 → 427x240（410KB）
@@ -469,6 +470,7 @@ function paintLight() {
   // 受光方向：从窗口中心指向光标；算出渐变角（0°=向上）
   const a = (Math.atan2(cx - w / 2, -(cy - h / 2)) * 180) / Math.PI + 180;
   r.setProperty("--lightangle", a.toFixed(1) + "deg");
+  syncRimLight(cx, cy);
 }
 
 function stepLight(now: number) {

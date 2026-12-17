@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartSub, dateLabel, isCurrentPeriod, periodSub, rangeFor } from "./format";
+import { cardPeriods, chartSub, dateLabel, isCurrentPeriod, periodSub, rangeFor } from "./format";
 
 // 2026-12-14 是周一；本周 2026-12-14 ~ 2026-12-20
 const NOW = new Date(2026, 11, 14, 15, 30, 0);
@@ -139,5 +139,23 @@ describe("P2 · 副标题文案 periodSub / chartSub", () => {
     expect(periodSub("month", selectedMonth, decLate)).toBe("本月");
     expect(periodSub("month", selectedMonth, janEarly)).toBe("所选月");
     expect(chartSub("month", selectedMonth, janEarly)).toBe("每日 · 所选月");
+  });
+});
+
+describe("日期卡片", () => {
+  it("所选周已经结束，当月日均仍只算到今天", () => {
+    const cards = cardPeriods(day(2026, 12, 11), NOW);
+    expect(cards.day.name).toBe("12月11日使用");
+    expect(cards.week).toEqual({ name: "所选周使用", days: 7 });
+    expect(cards.month).toEqual({ name: "本月使用", days: 14 });
+  });
+
+  it("历史闰月使用整月天数，回到今天恢复本周和今日", () => {
+    const past = cardPeriods(day(2024, 2, 6), NOW);
+    expect(past.day.name).toBe("2月6日使用");
+    expect(past.month).toEqual({ name: "所选月使用", days: 29 });
+    const today = cardPeriods(NOW, NOW);
+    expect(today.day.name).toBe("今日使用");
+    expect(today.week).toEqual({ name: "本周使用", days: 1 });
   });
 });

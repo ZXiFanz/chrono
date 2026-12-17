@@ -1,0 +1,17 @@
+/* Numerical presentation never affects the measured row width. */
+#app [data-counting] {
+  position: relative;
+  -webkit-text-fill-color: transparent;
+}
+#app [data-counting]::after {
+  content: attr(data-counting) / "";
+  -webkit-text-fill-color: currentColor;
+  position: absolute;
+  top: 0;
+  right: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#app .stat-value[data-counting]::after { right: auto; left: 0; }
+#app .list.rank-smoothing .row-bar { transition: width calc(390ms * var(--motion-factor)) cubic-bezier(.22,.8,.22,1); }
+#app .list { overflow-anchor: none; }

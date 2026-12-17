@@ -1,0 +1,47 @@
+/* Keep the original 2px highlight. The shadow sits inside it, never in its place. */
+:root:is([data-rim="fine"], [data-rim="liquid"]) #win-bg .win-rim {
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+  --rim-light: radial-gradient(circle 112px at var(--rim-spot, 78px 23px), #ffffff9c, transparent), linear-gradient(143deg, #ffffffc7, #ffffff48 32%, #ffffff17 60%, #ffffff77);
+  --rim-shadow: linear-gradient(143deg, #01040b9c, #05081357 36%, #00010a33 67%, #05081585);
+}
+:root:is([data-rim="fine"], [data-rim="liquid"]) .win-rim::before,
+:root:is([data-rim="fine"], [data-rim="liquid"]) .win-rim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 2px;
+  background: var(--rim-light);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+:root:is([data-rim="fine"], [data-rim="liquid"]) .win-rim::after {
+  inset: 2px;
+  border-radius: calc(var(--win-radius) - 2px);
+  padding: 1px;
+  background: var(--rim-shadow);
+}
+:root[data-theme="light"][data-rim="fine"] #win-bg .win-rim {
+  --rim-light: radial-gradient(circle 112px at var(--rim-spot, 78px 23px), #fff, transparent), linear-gradient(145deg, #fff, #ffffffbd 55%, #fff);
+  --rim-shadow: linear-gradient(134deg, #3a425f66, #3b487d23 52%, #26325159);
+}
+:root[data-rim="liquid"] #win-bg .win-rim {
+  --rim-light:
+    radial-gradient(circle 120px at var(--rim-spot, 78px 23px), #fff, #ecfcffef 21%, #b6dcff80 50%, transparent),
+    linear-gradient(143deg, #cde8ff92, #ffffff21 39%, #ffffff14 55%, #c7ddffa3);
+  --rim-shadow:
+    radial-gradient(circle 90px at var(--rim-spot, 78px 23px), #b4ddff9c, #82a5f07a 26%, #14183766 67%, transparent),
+    linear-gradient(143deg, #03061aaa, #07081561 37%, #38445a39 70%, #a3c9ff66);
+}
+:root[data-theme="light"][data-rim="liquid"] #win-bg .win-rim {
+  --rim-shadow:
+    radial-gradient(circle 90px at var(--rim-spot, 78px 23px), #72acf5c9, #818ff681 35%, transparent),
+    linear-gradient(143deg, #45597c6b, #4b598437 44%, #fff8 88%);
+}
+:root[data-speed="off"] #win-bg .win-rim {
+  --lightangle: 143deg;
+  --rim-spot: 78px 23px !important;
+}

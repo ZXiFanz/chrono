@@ -1,3 +1,4 @@
+import { duration } from "./speed";
 import { emit } from "@tauri-apps/api/event";
 
 // ---- 深色模式 ----
@@ -25,7 +26,7 @@ export function applyTheme(theme: "dark" | "light") {
 // 从主题按钮中心放大（--rx/--ry + 可动画半径 --reveal）→ 颜色跟着圆心软边扩散，
 // 波前扫过的地带是一条黑↔白渐变的柔和过渡带（由 --soft 决定羽化宽度）。
 // 圆内圆外都是完整一致的两套画面，不会出现卡片被"切开一半"的脏边。
-// 不支持该 API 或用户偏好减少动态效果时，回退为瞬时切换。
+// 不支持该 API 或用户关闭动画时，回退为瞬时切换。
 function farthestCorner(x: number, y: number) {
   return Math.max(
     Math.hypot(x, y),
@@ -36,14 +37,13 @@ function farthestCorner(x: number, y: number) {
 }
 
 function setTheme(next: "dark" | "light") {
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const doc = document as Document & {
     startViewTransition?: (update: () => void) => {
       ready: Promise<void>;
       finished: Promise<void>;
     };
   };
-  if (reduced || typeof doc.startViewTransition !== "function") {
+  if (duration(1) === 0 || typeof doc.startViewTransition !== "function") {
     applyTheme(next);
     return;
   }
@@ -87,13 +87,13 @@ export function initTheme(modal = false) {
   applyTheme("light");
 }
 
-// 主题切换冷却：1s 内点第二下不生效（切换动画本身要几百毫秒，连点只会闪）
+// 冷却时间跟随动画速度。关闭动画后可以连续切换。
 let lastThemeAt = -Infinity;
-const THEME_COOLDOWN_MS = 1000;
+const THEME_COOLDOWN_MS = 380;
 
 export function toggleTheme() {
   const now = performance.now();
-  if (now - lastThemeAt < THEME_COOLDOWN_MS) return;
+  if (now - lastThemeAt < duration(THEME_COOLDOWN_MS)) return;
   lastThemeAt = now;
   const dark = document.documentElement.getAttribute("data-theme") === "dark";
   const next: "dark" | "light" = dark ? "light" : "dark";

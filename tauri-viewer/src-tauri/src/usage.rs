@@ -1,7 +1,7 @@
 use super::{database_source, recording_enabled};
 use rusqlite::Connection;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Serialize)]
 pub struct UsageRow {
@@ -83,6 +83,65 @@ fn usage_days(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<Vec
 #[tauri::command(async)]
 pub fn load_usage_days(start: String, end: String) -> Result<Vec<u8>, String> {
     usage_days(&open_usage_db()?.conn, &start, &end).map_err(|e| e.to_string())
+}
+
+// 与前端 dayBuckets 一致，按本机钟面拆分跨日行，先累加再四舍五入。
+// 使用整秒偏移，避免浮点日期误差把正好零点结束的记录算到次日。
+fn usage_day_totals(
+    conn: &Connection,
+    start: &str,
+    end: &str,
+    games: Option<Vec<String>>,
+    hidden: Option<Vec<String>>,
+) -> rusqlite::Result<Vec<i64>> {
+    const DAY: i64 = 86_400;
+    // None 表示全部应用；空游戏名单必须显示空日历，不能退回到全部应用。
+    if games.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(vec![0; 31]);
+    }
+    let names = |list: Vec<String>| list.into_iter().map(|name| name.to_lowercase()).collect::<HashSet<_>>();
+    let games = games.map(names);
+    let hidden = names(hidden.unwrap_or_default());
+    let matching = matching_usage_sql(conn, start, end)?;
+    let mut stmt = conn.prepare(&format!(
+        "{matching}
+         SELECT unixepoch(substr(started_at, 1, 19)) - unixepoch(?1),
+                unixepoch(substr(ended_at, 1, 19)) - unixepoch(?1),
+                duration_s, unixepoch(?2) - unixepoch(?1), process_name
+         FROM matching_rows WHERE duration_s > 0"
+    ))?;
+    let mut totals = [0.0_f64; 31];
+    let mut rows = stmt.query([start, end])?;
+    while let Some(row) = rows.next()? {
+        if games.is_some() || !hidden.is_empty() {
+            let name = row.get_ref(4)?.as_str()?.to_lowercase();
+            if hidden.contains(&name) || games.as_ref().is_some_and(|set| !set.contains(&name)) {
+                continue;
+            }
+        }
+        let Some(from) = row.get::<_, Option<i64>>(0)? else { continue };
+        let Some(to) = row.get::<_, Option<i64>>(1)? else { continue };
+        let seconds: i64 = row.get(2)?;
+        let mut pos = from.max(0);
+        let stop = to.min(row.get::<_, i64>(3)?).min(31 * DAY);
+        while pos < stop {
+            let day = pos / DAY;
+            let next = stop.min((day + 1) * DAY);
+            totals[day as usize] += seconds as f64 * ((next - pos) as f64 / (to - from) as f64);
+            pos = next;
+        }
+    }
+    Ok(totals.into_iter().map(|s| s.round() as i64).collect())
+}
+
+#[tauri::command(async)]
+pub fn load_usage_day_totals(
+    start: String,
+    end: String,
+    games: Option<Vec<String>>,
+    hidden: Option<Vec<String>>,
+) -> Result<Vec<i64>, String> {
+    usage_day_totals(&open_usage_db()?.conn, &start, &end, games, hidden).map_err(|e| e.to_string())
 }
 
 struct UsageDb {
@@ -428,6 +487,48 @@ mod usage_tests {
         assert!(usage_days(&db, "2024-04-01T00:00:00", "2024-05-01T00:00:00").unwrap().is_empty());
     }
 
+
+    #[test]
+    fn heatmap_respects_game_filter_exclusions_and_empty_game_list() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE usage_log(process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
+             INSERT INTO usage_log VALUES
+               ('Game.EXE', '2024-02-01T23:59:00', '2024-02-02T00:01:00', 120),
+               ('other.exe', '2024-02-02T01:00:00', '2024-02-02T01:03:00', 180),
+               ('HIDDEN.exe', '2024-02-02T02:00:00', '2024-02-02T02:01:00', 60);",
+        ).unwrap();
+        let query = |games, hidden| usage_day_totals(
+            &db, "2024-02-01T00:00:00", "2024-03-01T00:00:00", games, hidden,
+        ).unwrap();
+        let hidden = Some(vec!["hidden.exe".to_owned()]);
+        assert_eq!(&query(None, None)[..2], &[60, 300]);
+        assert_eq!(&query(None, hidden.clone())[..2], &[60, 240]);
+        let games = Some(vec!["game.exe".to_owned(), "Hidden.exe".to_owned()]);
+        assert_eq!(&query(games, hidden)[..2], &[60, 60]);
+        assert_eq!(query(Some(vec![]), None), vec![0; 31]);
+    }
+
+    #[test]
+    fn heatmap_clips_leap_month_and_rounds_only_after_summing() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE usage_log(process_name TEXT, started_at TEXT, ended_at TEXT, duration_s INTEGER);
+             INSERT INTO usage_log VALUES
+               ('legacy', '2024-01-31T23:59:59', '2024-01-31T23:59:59', 2),
+               ('a', '2024-02-04T23:59:59', '2024-02-05T00:00:01', 1),
+               ('b', '2024-02-04T23:59:59', '2024-02-05T00:00:01', 1),
+               ('c', '2024-02-05T12:00:00', '2024-02-07T00:00:00', 360),
+               ('ignored', '2024-02-08T08:00:00', '2024-02-08T08:01:00', -60),
+               ('d', '2024-02-28T23:59:59', '2024-03-01T00:00:05', 86406);",
+        ).unwrap();
+        let mut expected = vec![0; 31];
+        expected[0] = 1;
+        expected[3..6].copy_from_slice(&[1, 121, 240]);
+        expected[27..29].copy_from_slice(&[1, 86400]);
+        assert_eq!(usage_day_totals(&db, "2024-02-01T00:00:00", "2024-03-01T00:00:00", None, None).unwrap(), expected);
+        assert_eq!(usage_day_totals(&db, "2024-04-01T00:00:00", "2024-05-01T00:00:00", None, None).unwrap(), vec![0; 31]);
+    }
 
     #[test]
     fn large_history_matches_day_week_month() {

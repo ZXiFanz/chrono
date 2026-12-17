@@ -32,3 +32,49 @@
 #dev-panel #dev-status {margin:8px 0; color:var(--ink)}
 #dev-panel button:disabled {opacity:.55; cursor:default}
 #dev-panel .dev-row:has(#dev-test) {flex-wrap:wrap}
+
+/* The first row follows the three indicators in the title-bar monitor. */
+#dev-panel {
+  --dev-key: #b1bcff;
+  display: flex;
+  flex-direction: column;
+  width: min(406px, 95vw);
+  padding: 16px 18px 13px;
+  overflow: hidden;
+}
+:root[data-theme=light] #dev-panel { --dev-key: #414da5 }
+#dev-panel > .dev-row { flex-shrink: 0 }
+#dev-panel select { padding:5px 6px }
+#dev-panel #dev-mode { color:var(--ink) }
+#dev-panel #dev-scale { text-align:center; flex:1; font-variant-numeric:tabular-nums }
+#dev-panel canvas { height:clamp(48px,9.6vh,74px); flex-shrink:0; cursor:crosshair }
+#dev-panel #dev-status { margin:1px 0 9px; font-weight:500 }
+#dev-panel .dev-scroller {
+  overflow:auto;
+  overscroll-behavior:contain;
+  margin-right:-12px;
+  padding-right:12px;
+  border-block:1px solid var(--divider);
+  scrollbar-width:thin;
+  scrollbar-color:var(--pill-on-border) transparent;
+}
+#dev-panel .dev-grid {
+  border-top:0;
+  gap:11px 6px;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+#dev-panel .dev-grid > div { min-width:0; line-height:1.35 }
+#dev-panel .dev-grid b { line-height:1.35; font-variant-numeric:tabular-nums }
+#dev-panel .dev-grid > div:nth-child(-n+3) { color:var(--ink); font-weight:600 }
+#dev-panel .dev-grid > div:nth-child(-n+3) b { color:var(--dev-key); font-size:16px; letter-spacing:-.4px }
+#dev-panel .dev-row:has(#dev-test) { padding-top:11px; flex-wrap:nowrap }
+#dev-panel #dev-test { background:var(--dev-key); color:var(--page-bg); font-weight:600 }
+#dev-panel #dev-test:hover { filter:brightness(1.08) }
+#dev-panel p { font-size:11.5px; margin-bottom:10px }
+#dev-panel #dev-fallback { min-height:44px }
+
+#dev-panel { background:color-mix(in srgb,var(--glass-strong) 40%,var(--page-bg)); }
+#dev-panel .dev-grid { row-gap:9px }
+#dev-panel .metric-explainer { margin:6px 0; color:var(--muted) }
+#dev-panel summary { cursor:pointer; width:fit-content }
+#dev-panel summary:hover { color:var(--ink) }

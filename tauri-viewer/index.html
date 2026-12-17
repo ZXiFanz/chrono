@@ -10,7 +10,16 @@
     <div id="app">
       <div class="titlebar" id="titlebar">
         <div class="tb-brand">
-          <span class="tb-dot" id="tb-dot"></span>
+          <span class="tb-dot" id="tb-dot">
+            <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+              <circle cx="11" cy="11" class="clock-rim" r="8.6" fill="#08090c" stroke="white" stroke-width="1.55"/>
+              <g stroke-width="1.8" stroke-linecap="round">
+                <path id="clock-hour" d="M11 11v-4.25" stroke="white"/>
+                <path id="clock-minute" d="M11 11v-6" stroke="#798aff"/>
+              </g>
+              <circle cx="11" cy="11" r="1.2" fill="#798aff"/>
+            </svg>
+          </span>
           <span class="tb-name">Chrono</span>
         </div>
         <div class="tb-space"></div>
@@ -77,7 +86,13 @@
               <!-- 周一开头。有记录的日子底下点一个小点（见 main.ts 的 renderDatePop） -->
               <div class="dp-week"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
               <div class="dp-grid" id="dp-grid"></div>
-              <div class="dp-foot"><button type="button" class="pill" id="dp-today">今天</button></div>
+              <div class="dp-foot">
+                <div id="dp-scale">
+                  少<i></i><i data-heat="1"></i><i data-heat="2"></i><i data-heat="3"></i><i data-heat="4"></i><i data-heat="5"></i><i data-heat="6"></i><i data-heat="7"></i><i data-heat="8"></i>12h+
+                </div>
+                <span id="dp-duration"></span>
+                <button type="button" class="pill" id="dp-today">今天</button>
+              </div>
             </div>
           </div>
           <button id="next" class="pill" title="下一页">
@@ -147,7 +162,7 @@
         <div class="hide-head">
           <span>设置</span>
           <span class="head-right">
-            <span class="set-ver">v0.1.5.1 · 2026-12-16</span>
+            <span class="set-ver">v0.1.6 · 2026-12-17</span>
             <button class="hide-close" id="set-close" title="关闭">×</button>
           </span>
         </div>
@@ -179,7 +194,7 @@
             <div data-pane="rec">
               <div class="set-row col">
                 <div class="set-label">
-                  刷新间隔
+                  <div class="opacity-line">刷新间隔<button class="reset-one" type="button" id="refresh-reset" aria-label="刷新间隔恢复默认">恢复默认</button></div>
                   <em>数据多久重查一次</em>
                 </div>
                 <!-- 用横排按钮而不是原生 select：原生下拉列表在深色界面里是白底，样式改不动 -->
@@ -216,9 +231,37 @@
             </div>
             <div data-pane="look" class="hidden">
               <div class="set-row col">
-                <div class="set-label">
-                  背景抓取
-                  <em>实时档最高 60 帧/秒；静态档保持当前背景。</em>
+                <div class="opacity-line">
+                  <label class="set-label" for="glass-level">玻璃透明度 <output id="glass-label" for="glass-level">50%</output></label>
+                  <button type="button" class="reset-one" aria-label="玻璃透明度恢复默认" id="glass-reset">恢复默认</button>
+                </div>
+                <input id="glass-level" type="range" min="0" max="100" value="50" step="1">
+                <div class="opacity-line scale-ends"><span>更实</span><span>更透</span></div>
+              </div>
+              <div class="set-row col">
+                <div class="opacity-line"><div class="set-label">动画速度</div>
+                  <button type="button" class="reset-one" aria-label="动画速度恢复默认" id="speed-reset">恢复默认</button>
+                </div>
+                <div class="set-pills" id="speed-pills" role="group" aria-label="动画速度">
+                  <button type="button" data-value="off">关闭</button>
+                  <button type="button" data-value="slow">慢速</button>
+                  <button type="button" data-value="normal">标准</button>
+                  <button type="button" data-value="fast">快速</button>
+                </div>
+              </div>
+              <div class="set-row col">
+                <div class="opacity-line"><div class="set-label">边框折射</div>
+                  <button type="button" class="reset-one" aria-label="边框折射恢复默认" id="rim-reset">恢复默认</button>
+                </div>
+                <div class="set-pills" id="rim-pills" role="group" aria-label="边框折射">
+                  <button type="button" data-value="plain">普通</button>
+                  <button type="button" data-value="fine">细腻折射</button>
+                  <button type="button" data-value="liquid">液态玻璃</button>
+                </div>
+              </div>
+              <div class="set-row col">
+                <div class="opacity-line"><div class="set-label">背景抓取</div>
+                  <button type="button" class="reset-one" aria-label="背景抓取恢复默认" id="bg-reset">恢复默认</button>
                 </div>
                 <div class="set-pills" id="bg-pills">
                   <button type="button" data-value="60">实时 · 60 FPS</button>
@@ -226,7 +269,6 @@
                 </div>
               </div>
             </div>
-
 
             <div data-pane="game" class="hidden">
               <div class="set-row col">

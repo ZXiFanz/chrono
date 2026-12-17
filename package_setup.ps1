@@ -54,6 +54,7 @@ try {
     }
     python -B -m PyInstaller --noconfirm --onefile --windowed --noupx --version-file (Join-Path $PSScriptRoot 'packaging/Chrono-Setup.version.txt') --name $setupName `
         --icon (Join-Path $PSScriptRoot 'tauri-viewer\src-tauri\icons\icon.ico') `
+        --add-data "$(Join-Path $PSScriptRoot 'tauri-viewer/src-tauri/icons/icon.ico');." `
         --add-data "$payload;payload" --distpath $outDir --workpath (Join-Path $workDir 'build') `
         --specpath $workDir (Join-Path $PSScriptRoot 'packaging\chrono_setup.py')
     if ($LASTEXITCODE -ne 0) { throw "安装包构建失败，退出码 $LASTEXITCODE。" }

@@ -105,8 +105,10 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(680, y); ctx.stroke();
   }
   const metric = (el("dev-series") as HTMLSelectElement).value as "fps" | "latency" | "gap";
-  const max = Math.max(metric === "fps" ? 60 : 10, ...points.map(p => p[metric] ?? 0));
-  setText("dev-scale", number(max, 1) + (metric === "fps" ? " FPS" : " ms"));
+  const values = points.flatMap(p => p[metric] === null ? [] : [p[metric]]);
+  const min = metric === "fps" && values.length && Math.min(...values) >= 55 ? 55 : 0;
+  const max = Math.max(metric === "fps" ? 61 : 10, ...values);
+  setText("dev-scale", min + "–" + number(max, 1) + (metric === "fps" ? " FPS" : " ms"));
   if (!last) return;
   ctx.strokeStyle = accent;
   ctx.fillStyle = ctx.strokeStyle;
@@ -118,7 +120,7 @@ function draw() {
     const v = point[metric];
     if (v == null) { prev = -Infinity; continue; }
     const x = 674 - (last.at - point.at) / (seconds * 1000) * 668;
-    const y = 136 - v / max * 124;
+    const y = 136 - (v - min) / (max - min) * 124;
     if (point.at - prev > 2500) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
     ctx.fillRect(x - 2, y - 2, 4, 4);
@@ -190,12 +192,13 @@ async function tick() {
         testing = false;
         reportReady = true;
         frozen = true;
+        setGlassDiagnostics(false);
         updateControls();
         setText("dev-status", frames.count < 100 ? "30 秒测试完成 · 有效间隔不足 100，无法计算 1% Low" : "30 秒测试完成 · 已冻结报告");
       }
     }
     renderPanel();
-    setText("dev-chip", reportReady ? "测试完成 · " + title : title);
+    setText("dev-chip", (reportReady ? "测试完成 · " : "") + title);
   } finally {
     busy = false;
   }
@@ -215,7 +218,7 @@ function updateControls() {
   setText("dev-freeze", frozen ? "继续" : "冻结");
   setText("dev-copy", reportReady ? "复制报告" : "复制摘要");
   (el("dev-copy") as HTMLButtonElement).disabled = testing;
-  setText("dev-heading", testing || reportReady ? "30 秒测试 · 画布提交间隔" : "近 10 秒 · 画布提交间隔");
+  setText("dev-heading", testing || reportReady ? "帧间隔 · 30 秒" : "帧间隔 · 近 10 秒");
 }
 
 function reset(startTest = false) {
@@ -238,6 +241,7 @@ function reset(startTest = false) {
   el("dev-fallback").hidden = true;
   (el("dev-fallback") as HTMLTextAreaElement).value = "";
   if (timer) {
+    setGlassDiagnostics(true);
     takeGlassMetrics(true);
     if (testing) {
       testStartedAt = performance.now();
@@ -247,6 +251,7 @@ function reset(startTest = false) {
     void invoke("glass_metrics").catch(() => {});
   }
   if (!el("dev-panel").hidden) draw();
+
 }
 
 function openPanel(open: boolean) {
@@ -286,10 +291,12 @@ export function initDiagnostics() {
       </div>
       <canvas id="dev-graph" width="680" height="148" aria-label="所选指标的最近变化"></canvas>
       <div id="dev-status" role="status">近 10 秒 · 每秒刷新</div>
-      <div class="dev-grid">${fields.map(([label], i) =>
-        `${i === 11 ? '<strong class="dev-subhead" id="dev-heading">近 10 秒 · 画布提交间隔</strong>' : ''}<div>${label}<b id="dev-val-${i}">—</b></div>`).join("")}</div>
+      <div class="dev-scroller">
+      <div class="dev-grid">${[0, 11, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16].map(i =>
+        `${i === 12 ? '<strong class="dev-subhead" id="dev-heading">帧间隔 · 近 10 秒</strong>' : ''}<div>${fields[i][0]}<b id="dev-val-${i}">—</b></div>`).join("")}</div>
       <div class="dev-row">采集器<span id="dev-rec">—</span></div>
-      <p>玻璃指标按采样窗口统计，原生数据按秒汇总。CPU、内存、汇总往返和采集器显示最近一次读数。1% Low 取最慢 1% 间隔均值换算，少于 100 个间隔时留空。静止跳帧也会拉长间隔。</p>
+      <details class="metric-explainer"><summary>指标说明</summary><p>玻璃指标按采样窗口统计，原生数据按秒汇总。CPU、内存、汇总往返和采集器显示最近一次读数。1% Low 取最慢 1% 间隔均值换算，少于 100 个间隔时留空。静止跳帧也会拉长间隔。</p></details>
+      </div>
       <div class="dev-row"><button id="dev-test">测试 30 秒</button><button id="dev-freeze">冻结</button><button id="dev-reset">重置</button><button id="dev-copy">复制摘要</button></div>
       <textarea id="dev-fallback" hidden readonly aria-label="手动复制摘要"></textarea>
     </section>`);
@@ -320,8 +327,10 @@ export function initDiagnostics() {
     frozen = !frozen;
     generation++;
     el("dev-freeze").textContent = frozen ? "继续" : "冻结";
-    if (frozen) el("dev-chip").textContent = "已冻结 · " + el("dev-chip").textContent;
-    else reset();
+    if (frozen) {
+      setGlassDiagnostics(false);
+      el("dev-chip").textContent = "已冻结 · " + el("dev-chip").textContent;
+    } else reset();
   };
   el("dev-reset").onclick = () => reset();
   el("dev-copy").onclick = async () => {

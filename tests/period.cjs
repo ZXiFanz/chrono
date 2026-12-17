@@ -85,7 +85,28 @@ window.addEventListener('load', () => {
     q('#prev').click(); q('#prev').click(); q('#next').click();
     await wait(() => text('#date-label').endsWith('12月13日') && text('#date-sub') === '星期日', 8000, 'rapid prev/prev/next');
 
-    status.textContent = 'PASS period: day(weekday)/week(本周/所选周)/month(本月/所选月)/cross-year week/today button/trend toggle/rapid flips';
+    // 9) 12 月跨年边界，数组从 0 起。检查只有正时长的日期着色，点按进入日明细。
+    q('[data-view="month"]').click();
+    await expectState(window.expected.monthLabel, '本月', '每日 · 本月', true, 'calendar month');
+    q('#date-btn').click();
+    const marked = () => Array.from(document.querySelectorAll('#dp-grid .dp-day.has'));
+    await wait(() => marked().length === 4, 8000, 'calendar day totals');
+    if (marked().some(b => b.classList.contains('dim')) || marked().map(b => b.textContent.trim()).join(',') !== '1,10,11,12')
+      throw new Error('calendar marked wrong days');
+    if (marked()[1].dataset.heat !== '7') throw Error('8h must be red');
+    if (marked()[2].dataset.heat !== '7' || marked()[3].dataset.heat !== '8')
+      throw Error('wrong heat at 11:59:59 or 12:00:00');
+    marked()[1].click();
+    await expectState('2026年12月10日', '星期四', '逐小时分布', false, 'calendar click opens day');
+    if (!hidden('#date-pop') || cols() !== 24) throw new Error('calendar detail not displayed');
+
+    await wait(() => text('#stats .stat-label') === '12月10日使用' && text('#stats .stat-value') === '8.0h',8000,'selected card');
+    q('#game').click();
+    q('#date-btn').click();
+    await wait(() => marked().length===1 && marked()[0].dataset.heat==='6' && marked()[0].title.includes('游戏'),8000,'game filter at 7:59:59');
+    q('#dp-today').click();
+    await wait(() => text('#stats .stat-label')==='今日使用' && text('#stats .stat-value')==='1.0h',8000,'restore today card');
+    status.textContent = 'PASS period: day(weekday)/week(本周/所选周)/month(本月/所选月)/cross-year week/today button/trend toggle/rapid flips/calendar heatmap';
   })().catch((e) => { status.textContent = 'FAIL ' + String(e && e.stack || e); });
 });
 `;
@@ -122,14 +143,29 @@ window.__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
   transformCallback: () => 1,
   invoke: async (command, args) => {
-    if (command === 'get_config') return { friendly: {}, hidden: [], games: [] };
+    if (command === 'get_config') return { friendly: {}, hidden: ['Secret.exe'], games: ['Play.exe','Exclude.exe'], not_games:['exclude.exe'] };
     if (command === 'recording_get') return true;
     if (command === 'tracker_status') return 'local';
     if (command === 'tracker_health') return 'healthy';
     if (command === 'load_usage') return [];
-    if (command === 'load_usage_summaries') return { day: {}, week: {}, month: {} };
+    if (command === 'load_usage_summaries') return { day: { 'play.exe':args.dayStart==='2026-12-10T00:00:00'? 28800 : 3600 }, week: {}, month: {} };
     if (command === 'load_usage_meta') return { row_count: 0, total_duration_s: 0, max_ended_at: '' };
-    if (command === 'load_usage_days') return [];
+    if (command === 'load_usage_day_totals') {
+      const days = Array(31).fill(0);
+      if (args.start === '2026-12-01T00:00:00' && args.end === '2027-01-01T00:00:00') {
+        if (!args.hidden?.includes('secret.exe')) throw Error('missing excluded names');
+        if (args.games != null) {
+          if (args.games.join() !== 'play.exe') throw Error('game list mismatch');
+          days[9] = 28799;
+          return days;
+        }
+        days[0] = 45;
+        days[9] = 8 * 3600;
+        days[10] = 12 * 3600 - 1;
+        days[11] = 12 * 3600;
+      }
+      return days;
+    }
     if (command === 'backdrop_snapshot') return new ArrayBuffer(0);
     if (command === 'plugin:window|scale_factor') return 1;
     if (command === 'plugin:window|outer_position') return { x: 0, y: 0 };

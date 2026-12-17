@@ -117,7 +117,11 @@ window.__TAURI_INTERNALS__ = {
     if (command === 'load_usage') { const all = rows(); return all.filter((r) => r.ended_at > args.start && r.started_at < args.end); }
     if (command === 'load_usage_summaries') { const t = totals(); return { day: t, week: t, month: t }; }
     if (command === 'load_usage_meta') return { row_count: rows().length, total_duration_s: total(), max_ended_at: rows().length ? rows()[rows().length - 1].ended_at : iso(0, 0) };
-    if (command === 'load_usage_days') return [];
+    if (command === 'load_usage_day_totals') {
+      const days = Array(31).fill(0);
+      if (iso(0, 0) >= args.start && iso(0, 0) < args.end) days[new Date().getDate() - 1] = total();
+      return days;
+    }
     if (command === 'backdrop_snapshot') return new ArrayBuffer(0);
     if (command === 'plugin:window|scale_factor') return 1;
     if (command === 'plugin:window|outer_position') return { x: 0, y: 0 };

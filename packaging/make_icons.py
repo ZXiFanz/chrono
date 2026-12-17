@@ -1,122 +1,101 @@
-# -*- coding: utf-8 -*-
-"""生成 Chrono 的图标集(圆角方形深色底 + 白色刻度表盘)。
+"""Rebuild white halo icons with 8x supersampling.
 
-设计稿在 1024 逻辑画布上以 4 倍超采样绘制,再降采样,保证小尺寸边缘干净。
-输出到 tauri-viewer/src-tauri/icons/:32x32.png / 128x128.png / 128x128@2x.png / icon.ico
-
-改配色或粗细:调下面的常量,然后重跑本脚本 + 重编 exe。
+Developer utility only. Requires Microsoft Edge and the playwright Python package.
+The packaged app uses the checked-in assets without running this script.
 """
-import math
-import os
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+import base64
+from pathlib import Path
+import struct
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ICONS = os.path.join(HERE, "..", "tauri-viewer", "src-tauri", "icons")
+from playwright.sync_api import sync_playwright
 
-L = 1024            # 逻辑画布
-SS = 4              # 超采样倍数
-P = L * SS
+ICONS = Path(__file__).resolve().parents[1] / "tauri-viewer" / "src-tauri" / "icons"
+# tauri-codegen 2.6.3 uses the first ICO entry for the Windows runtime icon.
+SIZES = (256, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 128, 144, 192)
 
+# Small sizes keep four cardinal marks and a heavier stroke.
+TRAY = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#050509" stroke="#44475a"/><circle cx="16" cy="16" r="13.6" fill="none" stroke="white" stroke-width="2.6"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(0 16 16)"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(90 16 16)"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(180 16 16)"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(270 16 16)"/><g stroke-width="3" stroke-linecap="round"><path d="M10 12.5L16 16" stroke="white"/><path d="M16 16L23 12" stroke="#697bff"/></g></svg>"""
+TASKBAR = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#050509" stroke="#44475a"/><circle cx="16" cy="16" r="15" fill="none" stroke="white" stroke-width=".75"/><circle cx="16" cy="16" r="12.6" fill="none" stroke="white" stroke-width="1.9"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(0 16 16)"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(90 16 16)"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(180 16 16)"/><circle cx="16" cy="6.5" r="1.25" fill="white" transform="rotate(270 16 16)"/><g stroke-width="3" stroke-linecap="round"><path d="M10 12.5L16 16" stroke="white"/><path d="M16 16L23 12" stroke="#697bff"/></g></svg>"""
+DESKTOP = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="-500 -500 1000 1000" width="1000" height="1000">
+<title>Chrono · 白色光环</title>
+<defs>
+<radialGradient id="halo">
+<stop offset=".70" stop-color="white" stop-opacity="0"/>
+<stop offset=".77" stop-color="white" stop-opacity=".22"/>
+<stop offset=".804" stop-color="white" stop-opacity="1"/>
+<stop offset=".84" stop-color="white" stop-opacity=".48"/>
+<stop offset=".90" stop-color="white" stop-opacity=".17"/>
+<stop offset="1" stop-color="white" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<circle r="402" fill="#000"/>
+<circle r="500" fill="url(#halo)"/>
+<g fill="none" stroke="white">
+<circle id="outer" r="402" stroke-width="18"/>
+<circle id="inner" r="347" stroke-width="36"/>
+</g>
+<g id="ticks" fill="white">
+<circle cy="-286" r="29" transform="rotate(0)"/>
+<circle cy="-286" r="15" transform="rotate(30)"/>
+<circle cy="-286" r="15" transform="rotate(60)"/>
+<circle cy="-286" r="29" transform="rotate(90)"/>
+<circle cy="-286" r="15" transform="rotate(120)"/>
+<circle cy="-286" r="15" transform="rotate(150)"/>
+<circle cy="-286" r="29" transform="rotate(180)"/>
+<circle cy="-286" r="15" transform="rotate(210)"/>
+<circle cy="-286" r="15" transform="rotate(240)"/>
+<circle cy="-286" r="29" transform="rotate(270)"/>
+<circle cy="-286" r="15" transform="rotate(300)"/>
+<circle cy="-286" r="15" transform="rotate(330)"/>
+</g>
+<g stroke-linecap="round">
+<path d="M0 0 V-165" transform="rotate(-60)" stroke="white" stroke-width="50"/>
+<path d="M0 0 V-228" transform="rotate(60)" stroke="#6177ff" stroke-width="44"/>
+</g>
+<circle r="34" fill="#6177ff"/>
+</svg>"""
 
-def u(v):
-    return int(round(v * SS))
-
-
-# --- 配色(与界面 styles.css 的 --accent 一致)---
-ACCENT    = (94, 106, 210)      # #5e6ad2
-ACCENT_LT = (122, 133, 224)     # #7a85e0
-BG_TOP    = (40, 45, 63)
-BG_BOT    = (13, 15, 21)
-WHITE     = (255, 255, 255)
-
-MARGIN = 0.035 * L              # 圆角方块四周留白
-RADIUS = 0.20 * L               # 圆角半径
-
-
-def rounded_mask():
-    m = Image.new("L", (P, P), 0)
-    ImageDraw.Draw(m).rounded_rectangle(
-        [u(MARGIN), u(MARGIN), P - u(MARGIN), P - u(MARGIN)], radius=u(RADIUS), fill=255)
-    return m
-
-
-def background():
-    """上下渐变 + 中心一点靛蓝辉光"""
-    g = Image.linear_gradient("L").resize((P, P), Image.BILINEAR)
-    top = Image.new("RGBA", (P, P), BG_TOP + (255,))
-    bot = Image.new("RGBA", (P, P), BG_BOT + (255,))
-    base = Image.composite(top, bot, ImageOps.invert(g))
-
-    glow = Image.new("L", (P, P), 0)
-    d = ImageDraw.Draw(glow)
-    r = u(360)
-    d.ellipse([u(512) - r, u(470) - r, u(512) + r, u(470) + r], fill=78)
-    glow = glow.filter(ImageFilter.GaussianBlur(u(170)))
-    return Image.composite(Image.new("RGBA", (P, P), ACCENT + (255,)), base, glow)
-
-
-def dial(cx, cy, ang, length):
-    """ang:从 12 点方向顺时针多少度"""
-    t = math.radians(ang - 90)
-    return (cx + length * math.cos(t), cy + length * math.sin(t))
-
-
-def capsule(d, p1, p2, w, fill):
-    """带圆头的线段"""
-    d.line([p1, p2], fill=fill, width=int(w))
-    r = w / 2
-    for x, y in (p1, p2):
-        d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
-
-
-def draw():
-    img = background()
-    d = ImageDraw.Draw(img)
-    c = u(512)
-
-    # 细环
-    r = u(312)
-    d.ellipse([c - r, c - r, c + r, c + r], outline=WHITE + (110,), width=u(34))
-
-    # 12 点刻度(3/6/9/12 点更大更亮)
-    for i in range(12):
-        major = i % 3 == 0
-        x, y = dial(c, c, i * 30, u(246))
-        rr = u(24) if major else u(14)
-        d.ellipse([x - rr, y - rr, x + rr, y + rr],
-                  fill=WHITE + ((235 if major else 120),))
-
-    # 指针 10:10,分针用亮靛蓝
-    capsule(d, (c, c), dial(c, c, -60, u(138)), u(46), WHITE + (255,))
-    capsule(d, (c, c), dial(c, c, 60, u(198)), u(34), ACCENT_LT + (255,))
-
-    dot = u(26)
-    d.ellipse([c - dot, c - dot, c + dot, c + dot], fill=ACCENT_LT + (255,))
-
-    big = img.resize((L, L), Image.LANCZOS)
-    out = Image.new("RGBA", (L, L), (0, 0, 0, 0))
-    out.paste(big, (0, 0), rounded_mask().resize((L, L), Image.LANCZOS))
-    return out
+RENDER = """async ([svg, n]) => {
+    const w = n * 8;
+    const img = new Image();
+    svg = svg.replace(' width="1000" height="1000"', '');
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+        svg.replace('<svg ', '<svg width="' + w + '" height="' + w + '" '));
+    await img.decode();
+    const large = document.createElement('canvas');
+    large.width = large.height = w;
+    large.getContext('2d').drawImage(img, 0, 0, w, w);
+    const output = document.createElement('canvas');
+    output.width = output.height = n;
+    const ctx = output.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(large, 0, 0, n, n);
+    return output.toDataURL().split(',')[1];
+}"""
 
 
 def main():
-    master = draw()
-    outdir = os.path.abspath(ICONS)
-    os.makedirs(outdir, exist_ok=True)
+    images = {}
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="msedge", headless=True)
+        page = browser.new_page()
+        for n in SIZES:
+            source = TRAY if n == 16 else TASKBAR if n < 48 else DESKTOP
+            images[n] = base64.b64decode(page.evaluate(RENDER, [source, n]))
+        browser.close()
 
-    for name, px in (("32x32.png", 32), ("128x128.png", 128), ("128x128@2x.png", 256)):
-        master.resize((px, px), Image.LANCZOS).save(os.path.join(outdir, name))
+    # A Windows ICO directory can reference individual lossless PNG payloads.
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    for n, data in images.items():
+        size = 0 if n == 256 else n
+        header += struct.pack("<4BHHII", size, size, 0, 0, 1, 32, len(data), offset)
+        offset += len(data)
 
-    sizes = [(16, 16), (20, 20), (24, 24), (32, 32), (40, 40),
-             (48, 48), (64, 64), (96, 96), (128, 128), (256, 256)]
-    master.save(os.path.join(outdir, "icon.ico"), format="ICO", sizes=sizes)
-
-    master.resize((512, 512), Image.LANCZOS).save(os.path.join(HERE, "icon_preview.png"))
-
-    for f in sorted(os.listdir(outdir)):
-        p = os.path.join(outdir, f)
-        print(f"{f:18} {os.path.getsize(p):>8} bytes")
-    print("icon.ico 内含尺寸:", Image.open(os.path.join(outdir, "icon.ico")).ico.sizes())
+    ICONS.mkdir(parents=True, exist_ok=True)
+    (ICONS / "icon.ico").write_bytes(header + b"".join(images.values()))
+    for n, name in [(32, "32x32.png"), (128, "128x128.png"), (256, "128x128@2x.png")]:
+        (ICONS / name).write_bytes(images[n])
 
 
 if __name__ == "__main__":

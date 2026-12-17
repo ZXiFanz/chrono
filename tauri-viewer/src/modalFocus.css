@@ -1,0 +1,7 @@
+/* 只模糊主窗口内容，保留实时桌面画布、外框及独立设置窗口。 */
+body.settings-focus :is(#app, #dev-panel, #chart-tip) {
+  filter: blur(4px) brightness(.81);
+}
+:root:not([data-speed="off"]) :is(#app, #dev-panel, #chart-tip) {
+  transition: filter calc(130ms * var(--motion-factor, 1)) ease-out;
+}

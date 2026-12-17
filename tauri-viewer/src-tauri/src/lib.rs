@@ -201,7 +201,7 @@ async fn open_modal(
     let main = app
         .get_webview_window("main")
         .ok_or_else(|| "拿不到主窗口".to_string())?;
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
+    let modal = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
         .title("Chrono")
         .inner_size(w, h)
         .position(x, y)
@@ -215,6 +215,34 @@ async fn open_modal(
         .map_err(|e| e.to_string())?
         .build()
         .map_err(|e| e.to_string())?;
+    if kind == "settings" {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tauri::{Emitter, WindowEvent};
+        // 原生拖动会接管鼠标，WebView 的 pointerup / blur 可能早于移动事件。
+        // 每次新建窗口单独记录实际初始位置，不受鼠标事件先后或松手影响。
+        let scale = modal.scale_factor().unwrap_or(1.0);
+        let origin = modal.outer_position().unwrap_or_else(|_| {
+            tauri::LogicalPosition::new(x, y).to_physical::<i32>(scale)
+        });
+        let cleared = AtomicBool::new(false);
+        modal.on_window_event(move |event| {
+            if cleared.load(Ordering::Relaxed) {
+                return;
+            }
+            let clear = match event {
+                WindowEvent::Moved(p) => {
+                    let dx = p.x as f64 - origin.x as f64;
+                    let dy = p.y as f64 - origin.y as f64;
+                    dx.hypot(dy) >= 4.0 * scale
+                }
+                WindowEvent::Destroyed => true,
+                _ => false,
+            };
+            if clear && app.emit("chrono-settings-clear", ()).is_ok() {
+                cleared.store(true, Ordering::Relaxed);
+            }
+        });
+    }
     Ok(())
 }
 
@@ -1074,6 +1102,29 @@ fn rescan_games() -> Result<usize, String> {
     Ok(read_config().games.len().saturating_sub(before))
 }
 
+// Tao sets ICON_SMALL. Supply the separate taskbar/Alt+Tab icon before show().
+// LR_SHARED keeps the executable resource alive for the process lifetime.
+#[cfg(windows)]
+fn set_taskbar_icon(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, LoadImageW, SendMessageW, GWLP_HINSTANCE, ICON_BIG,
+        IDI_APPLICATION, IMAGE_ICON, LR_SHARED, WM_SETICON,
+    };
+    let Ok(raw) = window.hwnd() else { return };
+    let hwnd = HWND(raw.0);
+    unsafe {
+        let instance = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
+        if instance == 0 { return; }
+        // Tauri's Windows resource group is 32512 (IDI_APPLICATION).
+        if let Ok(icon) = LoadImageW(Some(HINSTANCE(instance as _)), IDI_APPLICATION,
+                                    IMAGE_ICON, 256, 256, LR_SHARED) {
+            SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)),
+                         Some(LPARAM(icon.0 as isize)));
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
@@ -1094,6 +1145,7 @@ pub fn run() {
             usage::load_usage,
             usage::load_process_usage,
             usage::load_usage_days,
+            usage::load_usage_day_totals,
             usage::load_usage_meta,
             usage::load_usage_summaries,
             get_config,
@@ -1127,6 +1179,10 @@ pub fn run() {
             // 不出现 —— 这里兜个底，3 秒后无论如何都显示出来：宁可没有玻璃底，
             // 也不能让用户双击了图标却什么都没有。
             use tauri::Manager;
+            #[cfg(windows)]
+            if let Some(main) = app.get_webview_window("main") {
+                set_taskbar_icon(&main);
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(3000));

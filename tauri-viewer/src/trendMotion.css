@@ -1,0 +1,12 @@
+#chart .bar { transform-origin: center bottom; }
+.det-trend-row .det-day-bar { transform-origin: left center; }
+
+/* 光标所在柱的相邻时段保留一档亮度，避免横向扫过时整片闪烁。 */
+#chart .col:has(+ .col .bar:hover) .bar,
+#chart .col:has(.bar:hover) + .col .bar { opacity: .62; }
+
+.det-trend-row:hover .det-day-bar { opacity: 1; }
+.det-trend-row:hover :is(.det-day-name, .det-day-val) { color: var(--ink); }
+
+.det-trend-row .det-day-bar { transition: opacity calc(115ms * var(--motion-factor)) ease; }
+.det-trend-row :is(.det-day-name, .det-day-val) { transition: color calc(115ms * var(--motion-factor)) ease; }

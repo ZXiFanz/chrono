@@ -99,3 +99,18 @@ export function chartSub(view: string, d: Date, now: Date = new Date()) {
   if (view === "week") return current ? "每日 · 本周" : "每日 · 所选周";
   return current ? "每日 · 本月" : "每日 · 所选月";
 }
+
+/** 历史周期按完整天数算日均，本周和本月只算到今天。 */
+export function cardPeriods(date: Date, now: Date) {
+  const day = isCurrentPeriod("day", date, now) ? "今日使用" : `${date.getMonth() + 1}月${date.getDate()}日使用`;
+  const week = isCurrentPeriod("week", date, now);
+  const month = isCurrentPeriod("month", date, now);
+  return {
+    day: { name: day, days: 1 },
+    week: { name: week ? "本周使用" : "所选周使用", days: week ? now.getDay() || 7 : 7 },
+    month: {
+      name: month ? "本月使用" : "所选月使用",
+      days: month ? now.getDate() : new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate(),
+    },
+  };
+}

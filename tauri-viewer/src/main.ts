@@ -1,5 +1,5 @@
 import { activeVT, applyTheme, initTheme, toggleTheme } from "./theme";
-import { pad, toISO, rangeFor, esc, bucketWindow, fmtDuration, fmtShort, chartSub, dateLabel, isCurrentPeriod, periodSub } from "./format";
+import { cardPeriods, pad, toISO, rangeFor, esc, bucketWindow, fmtDuration, fmtShort, chartSub, dateLabel, isCurrentPeriod, periodSub } from "./format";
 import { healthLabels, recordingState, conflictHint, type TrackerStatus } from "./recording";
 import { initDiagnostics, bindDiagnosticsSettings, syncDiagnostics, noteQuery } from "./diagnostics";
 import { invoke } from "@tauri-apps/api/core";
@@ -17,6 +17,11 @@ import "@fontsource/fira-sans/latin-500.css";
 import "@fontsource/fira-sans/latin-600.css";
 import "@fontsource/fira-sans/latin-700.css";
 import "./styles.css";
+import { chartMotion, toggleChartMotion, detailTrendMotion } from "./trendMotion";
+import { beforeRankChange, countTo } from "./rankMotion";
+import { initAppearance } from "./transparency";
+import { duration } from "./speed";
+import { bindModalFocus } from "./modalFocus";
 import { bindBackdropSettings, initBackdrop, isWindowMoving, noteDragStart, reloadBackdropInterval } from "./backdrop";
 import { allocate, allocateWindow, calendarMs, dailyTrend, dayBuckets, hourBuckets, prepareRows, rowTimes, trendWindow, type UsageRow, type Totals, type TrendDay } from "./stats";
 import { renderTipHtml, summarizeTip } from "./tip";
@@ -111,6 +116,8 @@ async function refreshConfig() {
     const cfg = await invoke<Config>("get_config");
     if (seq !== configSeq) return;
     applyConfig(cfg);
+    dpTotals = new Map();
+    if (!$("#date-pop").classList.contains("hidden")) void renderDatePop();
   } catch (error) {
     if (seq === configSeq) showError('配置读取失败：' + String(error));
     return;
@@ -227,29 +234,31 @@ function todayISO() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function renderStats(cardTotals: Record<string, Totals>, label: string) {
-  const defs = [
-    ["day", "今日使用", "var(--accent)"],
-    ["week", "本周使用", "var(--accent)"],
-    ["month", "本月使用", "var(--accent)"],
-  ] as const;
-  const now = new Date();
+type CardStats = { total: number; count: number };
+function renderStats(cards: Record<keyof UsageSummaries, CardStats>, label: string, now: Date) {
+  const periods = cardPeriods(state.date, now);
   const statsEl = $("#stats");
-  statsEl.innerHTML = "";
-  for (const [key, name, color] of defs) {
-    const totals = cardTotals[key];
-    const total = Object.values(totals).reduce((a, b) => a + b, 0);
-    const count = Object.keys(totals).length;
+  for (const [index, key] of (["day", "week", "month"] as const).entries()) {
+    const { name, days } = periods[key];
+    const { total, count } = cards[key];
     const extra = key === "day"
       ? `${count} ${label}`
-      : `日均 ${fmtShort(total / Math.max(1, key === "week" ? now.getDay() || 7 : now.getDate()))}`;
-    const el = document.createElement("div");
-    el.className = "stat";
-    el.innerHTML = `
-      <div class="stat-label"><span class="dot" style="background:${color}"></span>${name}</div>
-      <div class="stat-value">${fmtShort(total)}</div>
-      <div class="stat-extra">${extra}</div>`;
-    statsEl.appendChild(el);
+      : `日均 ${fmtShort(total / days)}`;
+    let el = statsEl.children[index] as HTMLElement | undefined;
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "stat";
+      el.innerHTML = `
+        <div class="stat-label"><span class="dot" style="background:var(--accent)"></span><span></span></div>
+        <div class="stat-value"></div>
+        <div class="stat-extra"></div>`;
+      statsEl.appendChild(el);
+    }
+    const title = el.querySelector<HTMLElement>(".stat-label span:last-child")!;
+    if (title.textContent !== name) title.textContent = name;
+    countTo(el.querySelector<HTMLElement>(".stat-value")!, total, fmtShort);
+    const hint = el.lastElementChild!;
+    if (hint.textContent !== extra) hint.textContent = extra;
   }
 }
 
@@ -280,6 +289,7 @@ function renderChart(buckets: number[], start: Date) {
     })
     .join("");
   labelsEl.innerHTML = labels.map((l) => `<span class="lab">${l}</span>`).join("");
+  chartMotion(chart, view + start.getTime(), state.trendMode);
 
   // 浮层只绑在柱子上：柱子上方的空白、空桶都不该弹浮层（柱子底部对齐，所以
   // "落在柱子上" = 鼠标在柱子顶边以下；CSS 的 .bar::after 又补了 6px 命中区）
@@ -513,6 +523,7 @@ function paintTrend() {
         ? "[data-trend-toggle]"
         : "";
   box.innerHTML = trendBodyHTML(name);
+  if (trend.open && trend.status === "ready") detailTrendMotion(box);
   if (keep) detail.querySelector<HTMLElement>(keep)?.focus({ preventScroll: true });
 }
 
@@ -727,6 +738,8 @@ function toggleDetail(rowEl: HTMLElement, name: string) {
   detail.className = "row-detail";
   renderDetail(detail, name);
   rowEl.insertAdjacentElement("afterend", detail);
+  if (!motionOff()) detail.animate([{ opacity: 0, translate: "0 -5px" }, { opacity: 1, translate: "none" }],
+    { duration: duration(215), easing: PAGE_SLIDE.ease });
   bindTimelineTip();
 }
 
@@ -735,7 +748,8 @@ let appFilter = ""; // 应用列表搜索词（原始输入，比较时转小写
 
 /** 按搜索词隐藏不匹配的行（连同它展开的明细）。只影响列表显示，不动统计。 */
 let listSummary = "";
-function applyFilter() {
+let listTotalSeconds = 0;
+function applyFilter(animateTotal = false) {
   const list = $("#list");
   const q = appFilter.trim().toLowerCase();
   const rows = Array.from(list.querySelectorAll<HTMLElement>(".row"));
@@ -753,7 +767,8 @@ function applyFilter() {
     }
   }
   const summary = q ? `${fmtDuration(seconds)}（匹配 ${shown} ${state.gameMode ? "款游戏" : "个应用"}）` : listSummary;
-  if ($("#total").textContent !== summary) $("#total").textContent = summary;
+  const suffix = summary.slice(summary.indexOf("（"));
+  countTo($("#total"), q ? seconds : listTotalSeconds, n => summary ? fmtDuration(n) + suffix : "", animateTotal);
   list.querySelector(".filter-empty")?.remove();
   if (rows.length && !shown) {
     const div = document.createElement("div");
@@ -763,7 +778,7 @@ function applyFilter() {
   }
 }
 
-function renderList(selected: Totals, label: string) {
+function renderList(selected: Totals, label: string, samePage = false) {
   const list = $("#list");
   const scrollTop = list.scrollTop; // 刷新前记录滚动位置,重建后恢复
   const focused = document.activeElement;
@@ -777,6 +792,8 @@ function renderList(selected: Totals, label: string) {
   // 全量(含隐藏应用)用于总时长;列表只展示未隐藏的行
   const all = Object.entries(selected).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]);
   const visible = all.filter(([name]) => !isHiddenUI(name));
+  const finishRanks = beforeRankChange(list, visible, samePage);
+  listTotalSeconds = all.reduce((a, [, s]) => a + s, 0);
   const hiddenCount = all.length - visible.length;
   const max = visible.length ? visible[0][1] : 1;
   if (state.activeDetail && !visible.some(([name]) => name === state.activeDetail)) {
@@ -787,7 +804,7 @@ function renderList(selected: Totals, label: string) {
   if (!visible.length) {
     const msg = hiddenCount ? `已隐藏 ${hiddenCount} 个应用（圆点连点 3 次可恢复）` : "暂无数据";
     list.innerHTML = `<div class="empty"><div>${msg}</div><div>使用电脑一段时间后再来看看吧</div></div>`;
-    const total = all.reduce((a, [, s]) => a + s, 0);
+    const total = listTotalSeconds;
     listSummary = total > 0 ? `${fmtDuration(total)}（共 ${visible.length} ${label} · ${hiddenCount} 隐藏）` : "";
   } else {
     list.querySelector(".empty")?.remove();
@@ -822,9 +839,7 @@ function renderList(selected: Totals, label: string) {
           (display !== name ? `<span class="row-sub">${esc(name)}</span>` : "");
       }
       if (row.dataset.seconds !== String(secs)) row.dataset.seconds = String(secs);
-      const time = row.children[1];
-      const duration = fmtDuration(secs);
-      if (time.textContent !== duration) time.textContent = duration;
+      countTo(row.children[1] as HTMLElement, secs, fmtDuration, samePage && visible.length <= 100);
       (row.lastElementChild as HTMLElement).style.width = `${(secs / max) * 100}%`;
       if (row !== cursor) list.insertBefore(row, cursor);
       cursor = row.nextElementSibling;
@@ -837,14 +852,15 @@ function renderList(selected: Totals, label: string) {
         bindTimelineTip();
       }
     }
-    const total = all.reduce((a, [, s]) => a + s, 0);
+    const total = listTotalSeconds;
     listSummary = `${fmtDuration(total)}（共 ${visible.length} ${label}${hiddenCount ? ` · ${hiddenCount} 隐藏` : ""}）`;
   }
   // 刷新(非首帧)不重播入场动画,并恢复滚动位置
   list.classList.toggle("no-anim", !listFirstRender);
   listFirstRender = false;
-  applyFilter(); // 刷新后保持搜索过滤
+  applyFilter(samePage); // 刷新后保持搜索过滤
   list.scrollTop = scrollTop;
+  finishRanks?.();
   if (focused === document.activeElement) return;
   if (focusedButton) {
     const replacement = Array.from(list.querySelectorAll<HTMLButtonElement>("button")).find((button) =>
@@ -952,9 +968,9 @@ async function load(force = false, dir = 0) {
 async function loadUsage(force: boolean, mySeq: number, dir: number) {
   const now = new Date();
   const cardRanges = {
-    day: rangeFor("day", now),
-    week: rangeFor("week", now),
-    month: rangeFor("month", now),
+    day: rangeFor("day", state.date),
+    week: rangeFor("week", state.date),
+    month: rangeFor("month", state.date),
   };
   const selected = rangeFor(state.view, state.date);
   const selectionKey = `${state.view}:${toISO(selected[0])}:${toISO(selected[1])}:${state.gameMode ? 1 : 0}`;
@@ -1017,7 +1033,8 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
       hideTip();
       hideError();
       const label = state.gameMode ? "款游戏" : "个应用";
-      renderStats({ day: {}, week: {}, month: {} }, label);
+      const empty = { total: 0, count: 0 };
+      renderStats({ day: empty, week: empty, month: empty }, label, now);
       renderList({}, label);
       const emptyBuckets = state.view === "day" ? hourBuckets : dayBuckets;
       renderChart(emptyBuckets([], selected[0], selected[1]), selected[0]);
@@ -1073,19 +1090,22 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
   // 慢响应可能压着下一拍回来；旧响应不能覆盖较新的数据或 DOM。
   if (mySeq !== loadSeq) return;
   cachedSelectionKey = selectionKey;
-  const cardTotals = Object.fromEntries(
-    (Object.keys(cardRanges) as Array<keyof typeof cardRanges>).map((key) => [
-      key,
-      Object.fromEntries(Object.entries(summaries[key]).filter(([name]) => keepName(name))),
-    ]),
-  ) as Record<keyof typeof cardRanges, Totals>;
+  // Cards only display totals and counts. Avoid sorting and serializing process names every tick.
+  const stats = (totals: Totals): CardStats => {
+    let total = 0, count = 0;
+    for (const [name, seconds] of Object.entries(totals)) {
+      if (!keepName(name)) continue;
+      total += seconds;
+      count++;
+    }
+    return { total, count };
+  };
+  const cards = { day: stats(summaries.day), week: stats(summaries.week), month: stats(summaries.month) };
   const label = state.gameMode ? "款游戏" : "个应用";
-  const cardsSig = localDay(now) + label + JSON.stringify(
-    Object.fromEntries(Object.entries(cardTotals).map(([key, totals]) => [key, Object.entries(totals).sort(([a], [b]) => a.localeCompare(b))])),
-  );
+  const cardsSig = localDay(now) + localDay(state.date) + label + JSON.stringify(cards);
   if (force || cardsSig !== renderedCardsSig) {
     renderedCardsSig = cardsSig;
-    renderStats(cardTotals, label);
+    renderStats(cards, label, now);
   }
   if (force || selectionChanged || selectionRowsChanged) {
     const filtered = prepareRows(selectionRows.filter((row) => keepName(row.process_name)));
@@ -1094,7 +1114,7 @@ async function loadUsage(force: boolean, mySeq: number, dir: number) {
     const listSig = `${cachedSelectionRowsSig}:${JSON.stringify(Object.entries(selectedTotals).sort(([a], [b]) => a.localeCompare(b)))}`;
     if (force || selectionChanged || listSig !== renderedListSig) {
       renderedListSig = listSig;
-      renderList(selectedTotals, label);
+      renderList(selectedTotals, label, !selectionChanged);
     }
     const buckets = state.view === "day"
       ? hourBuckets(filtered, selected[0], selected[1])
@@ -1137,15 +1157,12 @@ function hideError() {
 // 先把当前这一屏克隆一份盖在原位当"正在离开"的那一半，再让真正的那层从另一侧推回来，
 // 跑完删掉克隆。只用 transform + opacity —— 大块玻璃上叠 filter / perspective 会让
 // WebView2 掉帧（试过 3D 翻页，手感发"飘"就是它）。
-const PAGE_SLIDE = { dist: 36, out: 210, in: 230, ease: "cubic-bezier(.22,.61,.36,1)" };
+const PAGE_SLIDE = { dist: 25, out: 155, in: 255, ease: "cubic-bezier(.19,.86,.26,1)" };
+const motionOff = () => duration(1) === 0;
 let pageGhost: HTMLElement | null = null;
 let pageAnims: Animation[] = [];
 let pageFlipTimer = 0;
 
-
-// 注意：这里**不**按 prefers-reduced-motion 跳过。这台机器的系统「显示动画」是关着的
-// （SPI_GETCLIENTAREAANIMATION = 0），WebView2 因此一直报 reduce —— 按它判断的话
-// 这个翻页永远都不会播。翻页本身是用户点名要的，不做这个降级。
 
 function stopPageFlip() {
   window.clearTimeout(pageFlipTimer);
@@ -1183,6 +1200,7 @@ function clonePageLayer(live: HTMLElement) {
 
 /** 把当前这一屏按原位置复制一份盖住（同宽同高），当作翻页时离开的那一半。 */
 function snapshotPages(): HTMLElement | null {
+  if (motionOff()) { stopPageFlip(); return null; }
   const live = document.getElementById("pages");
   const app = document.getElementById("app");
   if (!live || !app) return null;
@@ -1215,14 +1233,14 @@ function playPageFlip(dir: number) {
       { transform: "none", opacity: 1 },
       { transform: `translate3d(${-dir * dist}px,0,0)`, opacity: 0 },
     ],
-    { duration: PAGE_SLIDE.out, easing: ease, fill: "both" },
+    { duration: duration(PAGE_SLIDE.out), easing: ease, fill: "both" },
   );
   const enter = live.animate(
     [
       { transform: `translate3d(${dir * dist}px,0,0)`, opacity: 0 },
       { transform: "none", opacity: 1 },
     ],
-    { duration: PAGE_SLIDE.in, easing: ease, fill: "both" },
+    { duration: duration(PAGE_SLIDE.in), easing: ease, fill: "both" },
   );
   pageAnims = [leave, enter];
 
@@ -1234,7 +1252,7 @@ function playPageFlip(dir: number) {
       stopPageFlip(); // 撤掉 fill + 删掉克隆：live 回到自然状态
       resolve();
     };
-    const total = Math.max(PAGE_SLIDE.out, PAGE_SLIDE.in);
+    const total = duration(Math.max(PAGE_SLIDE.out, PAGE_SLIDE.in));
     pageFlipTimer = window.setTimeout(settle, total * 1.5 + 80); // 兜底：finished 不触发也别留克隆
     Promise.allSettled(pageAnims.map((a) => a.finished)).then(settle);
   });
@@ -1255,11 +1273,11 @@ function navigate(dir: number) {
   void load(false, dir);
 }
 
-function switchView(view: string) {
+function switchView(view: string, date = new Date()) {
   hideTip();
   closeDatePop();
   state.view = view as typeof state.view;
-  state.date = new Date();
+  state.date = date;
   document.querySelectorAll("#segmented button").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-view") === view);
   });
@@ -1284,27 +1302,24 @@ function gotoToday() {
    为什么要它：只有 ‹ › 的话，想回到"上个月 12 号"得点很多下；用久了根本回不去。
    ============================================================================ */
 
-/** 每个月「哪几天有记录」，用来画小点。key = "2026-9"。每次打开弹层清空一次。 */
-let dpHasData = new Map<string, Set<number>>();
+// 请求一次只取一个月的每日总秒数。关闭后重开会重新读取，旧请求只能写自己的缓存。
+let dpTotals = new Map<string, number[]>();
 let dpMonth = new Date();
 let dpRenderSeq = 0;
 
-async function monthDaysWithData(y: number, m: number): Promise<Set<number>> {
-  const key = `${y}-${m}`;
-  const cache = dpHasData;
+async function monthTotals(y: number, m: number) {
+  const key = `${y}-${m}-${state.gameMode}`;
+  const cache = dpTotals;
   const hit = cache.get(key);
   if (hit) return hit;
-  const days = new Set<number>();
-  try {
-    const start = new Date(y, m, 1);
-    const end = new Date(y, m + 1, 1);
-    const result = await invoke<number[]>("load_usage_days", { start: toISO(start), end: toISO(end) });
-    result.forEach(day => days.add(day));
-    cache.set(key, days);
-  } catch {
-    // 查不到就不画点：别让"看不了哪天有记录"把选日期这件事也拦下来
-  }
-  return days;
+  const totals = await invoke<number[]>("load_usage_day_totals", {
+    games: state.gameMode ? [...GAMES].filter(isMarkedGame) : null,
+    hidden: [...HIDDEN],
+    start: toISO(new Date(y, m, 1)), end: toISO(new Date(y, m + 1, 1)),
+  });
+  if (!Array.isArray(totals) || totals.length !== 31) throw Error("每日总时长不可用");
+  cache.set(key, totals);
+  return totals;
 }
 
 function closeDatePop() {
@@ -1326,6 +1341,12 @@ async function renderDatePop() {
   const selKey = state.date.toDateString();
   const grid = $("#dp-grid");
   const dayButtons = new Map<number, HTMLButtonElement>();
+  const scope = state.gameMode ? "游戏" : "全部应用";
+  const scale = $("#dp-scale");
+  scale.title = scope + " · 无记录、不到 1 小时、1–2、2–4、4–6、6–7、7–8、8–12、12 小时及以上";
+  scale.setAttribute("aria-label", scale.title);
+  const note = $("#dp-duration");
+  note.textContent = "读取中…";
   grid.innerHTML = "";
   for (let i = 0; i < rows * 7; i++) {
     const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
@@ -1343,22 +1364,40 @@ async function renderDatePop() {
     if (d.toDateString() === todayKey) b.setAttribute("aria-current", "date");
     if (inMonth) dayButtons.set(d.getDate(), b);
     b.addEventListener("click", () => {
-      // 视图保持不变：日视图看那天、周视图看那周、月视图看那月 —— 它只是个日期导航
-      state.date = d;
-      closeDatePop();
+      switchView("day", d);
       $("#date-btn").focus();
-      load();
     });
     grid.appendChild(b);
   }
-  const has = await monthDaysWithData(y, m);
+  const totals = await monthTotals(y, m).catch(() => null);
   if (renderSeq !== dpRenderSeq) return;
-  for (const day of has) dayButtons.get(day)?.classList.add("has");
+  if (!totals) {
+    note.textContent = "时长暂不可用";
+    return;
+  }
+  note.textContent = "";
+  for (const [day, button] of dayButtons) {
+    const seconds = totals[day - 1];
+    if (seconds > 0) {
+      button.classList.add("has");
+      button.dataset.heat = String(1 + [1, 2, 4, 6, 7, 8, 12].filter(h => seconds >= h * 3600).length);
+    }
+    const text = seconds > 0 ? fmtDuration(seconds) : "无记录";
+    button.title += " · " + scope + " · " + text;
+    button.setAttribute("aria-label", button.title);
+    const show = () => { note.textContent = day + " 日 · " + (state.gameMode ? "游戏 " : "") + text; };
+    const clear = () => { note.textContent = ""; };
+    button.addEventListener("pointerenter", show);
+    button.addEventListener("pointerleave", clear);
+    button.addEventListener("focus", show);
+    button.addEventListener("blur", clear);
+    if (button.matches(":hover, :focus")) show();
+  }
 }
 
 function openDatePop() {
   dpMonth = new Date(state.date.getFullYear(), state.date.getMonth(), 1);
-  dpHasData = new Map(); // 每次打开都读取最新标记，旧请求只保留在自己的缓存里
+  dpTotals = new Map(); // 每次打开都读取最新标记，旧请求只保留在自己的缓存里
   $("#date-pop").classList.remove("hidden");
   $("#date-btn").setAttribute("aria-expanded", "true");
   void renderDatePop();
@@ -1369,6 +1408,7 @@ function toggleTrend() {
   state.trendMode = !state.trendMode;
   document.body.classList.toggle("trend-on", state.trendMode);
   $("#trend").classList.toggle("on", state.trendMode);
+  toggleChartMotion($("#chart"), state.trendMode);
   load();
 }
 
@@ -1405,7 +1445,7 @@ function bindTitlebar() {
   titlebar.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest(".tb-controls, #dev-chip")) return;
-    if ((e.target as HTMLElement).closest(".tb-dot")) return; // 圆点留作彩蛋连点,不拖拽
+    if ((e.target as HTMLElement).closest(".tb-dot")) return; // 时钟留作彩蛋连点,不拖拽
     noteDragStart();
     e.preventDefault();
     appWindow.startDragging().catch(() => {});
@@ -1451,7 +1491,38 @@ if (releaseLink) {
   });
 }
 
+function bindTitleClock() {
+  const hour = document.querySelector<SVGPathElement>("#clock-hour")!;
+  const minute = document.querySelector<SVGPathElement>("#clock-minute")!;
+  let timer = 0;
+  let previous = -1;
+  function sync() {
+    clearTimeout(timer);
+    if (document.hidden) {
+      previous = -1;
+      return;
+    }
+    const now = new Date();
+    const t = now.getHours() * 60 + now.getMinutes();
+    const ms = previous >= 0 && (previous + 1) % 1440 === t ? duration(520) : 0;
+    function point(hand: SVGPathElement, step: number) {
+      // Start one tick behind the new position, including at midnight.
+      const transform = `rotate(${t * step}deg)`;
+      hand.style.transform = transform;
+      if (ms) hand.animate([{ transform: `rotate(${(t - 1) * step}deg)` }, { transform }],
+        { duration: ms, easing: "cubic-bezier(.22,.75,.27,1)" });
+    }
+    point(hour, 0.5);
+    point(minute, 6);
+    previous = t;
+    timer = window.setTimeout(sync, 60000 - now.getSeconds() * 1000 - now.getMilliseconds());
+  }
+  document.addEventListener("visibilitychange", sync);
+  sync();
+}
+
 function bind() {
+  bindModalFocus();
   bindTitlebar();
   $("#theme").addEventListener("click", () => {
     if (performance.now() - fallbackPressAt < 400) return; // 这一按已被兜底处理过
@@ -1609,7 +1680,7 @@ function bind() {
     }
   });
 
-  // 彩蛋：标题栏圆点 2 秒内连点 3 次 → 打开「隐藏应用」弹窗（独立小窗）
+  // 彩蛋：标题栏时钟 2 秒内连点 3 次 → 打开「隐藏应用」弹窗（独立小窗）
   let dotClicks: number[] = [];
   $("#tb-dot").addEventListener("click", () => {
     const now = performance.now();
@@ -1625,7 +1696,7 @@ function bind() {
   // 设置弹窗：齿轮按钮打开（独立小窗，可拖到主窗口之外）
   // 设置弹窗：齿轮按一下开、再按一下关（用户就是这么想的）。
   // 300ms 内连点忽略第二次，免得双击变成"开了又立刻关"。
-  let gearAt = 0;
+  let gearAt = -Infinity;
   $("#settings").addEventListener("click", () => {
     const now = performance.now();
     if (now - gearAt < 300) return;
@@ -1647,7 +1718,7 @@ function bind() {
     if (payload.what === "purge") {
       dbHealTried = false;
       closeDatePop();
-      dpHasData = new Map();
+      dpTotals = new Map();
       void load(true);
     }
     if (payload.what === "backdrop") {
@@ -1674,12 +1745,6 @@ function bind() {
   // 设置弹窗里点了「重新扫描游戏」→ 名单可能变了，重读配置再重画
   void listen("chrono-games-changed", () => {
     void refreshConfig();
-  });
-  // 弹窗拖动后会把自己的位置报过来 —— 位置只由主窗口记，避免两个窗口各写各的
-  void listen<{ kind: string; x: number; y: number }>("chrono-modal-moved", (e) => {
-    const p = e.payload;
-    if (!p || (p.kind !== "settings" && p.kind !== "hide")) return;
-    localStorage.setItem(modalPosKey(p.kind as ModalKind), JSON.stringify({ x: p.x, y: p.y }));
   });
   document.addEventListener("keydown", (e) => {
     // 弹窗现在是独立窗口，主窗口不再需要这个避让判断（DOM 那两块永远 hidden）
@@ -1732,6 +1797,7 @@ function bind() {
 }
 
 async function init() {
+  initAppearance(getCurrentWindow().label);
   // 弹窗窗口：同一个 index.html，靠窗口标签区分（modal-settings / modal-hide）
   const label = getCurrentWindow().label;
   const modalKind = label.startsWith("modal-") ? (label.slice(6) as ModalKind) : null;
@@ -1853,6 +1919,7 @@ async function init() {
   tip.style.display = "none";
   document.body.appendChild(tip);
   bind();
+  bindTitleClock();
   await load(true);
   armRefresh();
   document.addEventListener("visibilitychange", () => {
@@ -1878,21 +1945,6 @@ const MODAL_SIZE: Record<ModalKind, [number, number]> = {
   hide: [420, 560],
 };
 const MODAL_PAD = 24; // 窗口四周留白：给面板的投影用，窗口本身透明
-
-function modalPosKey(kind: ModalKind) {
-  return `chrono-modal-pos-${kind}`;
-}
-
-function readModalPos(kind: ModalKind): { x: number; y: number } | null {
-  try {
-    const raw = localStorage.getItem(modalPosKey(kind));
-    if (!raw) return null;
-    const v = JSON.parse(raw) as { x?: number; y?: number };
-    return typeof v.x === "number" && typeof v.y === "number" ? { x: v.x, y: v.y } : null;
-  } catch {
-    return null;
-  }
-}
 
 /** 默认位置 = 主窗口正中（用户要的"回到中心点"，横向竖向都居中）。 */
 async function defaultModalPos(w: number, h: number): Promise<{ x: number; y: number }> {
@@ -1953,31 +2005,12 @@ async function initModalWindow(kind: ModalKind, extra: string) {
   other.remove();
   mine.classList.remove("hidden");
 
-  // 位置：拖完停下 + 关窗前，把自己的位置**发给主窗口**（主窗口是唯一记位置的地方）。
-  // 之前两边各写各的 localStorage 不可靠，所以才会每次开回主窗中心。
-  let posTimer = 0;
-  const remember = () => {
-    void Promise.all([win.outerPosition(), win.scaleFactor()])
-      .then(([p, sc]) => {
-        const s = sc || 1;
-        void emit("chrono-modal-moved", { kind, x: p.x / s, y: p.y / s });
-      })
-      .catch(() => {});
-  };
-  win
-    .onMoved(() => {
-      window.clearTimeout(posTimer);
-      posTimer = window.setTimeout(remember, 350);
-    })
-    .catch(() => {});
-
   // 顶栏按下 = 交给系统拖窗口（和主窗口标题栏一个做法，所以是"拖到哪停哪"）
   mine.querySelector(".hide-head")?.addEventListener("pointerdown", (e) => {
     if ((e.target as HTMLElement).closest(".hide-close")) return;
     void win.startDragging().catch(() => {});
   });
   mine.querySelector(".hide-close")?.addEventListener("click", () => {
-    remember();
     void win.close();
   });
   document.addEventListener("keydown", (e) => {
@@ -2070,7 +2103,7 @@ async function initModalWindow(kind: ModalKind, extra: string) {
       }
       moveRailInd(railBtns[next]);
       railBtns.forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-      const flip = animate && prev >= 0 && next >= 0 && prev !== next;
+      const flip = animate && !motionOff() && prev >= 0 && next >= 0 && prev !== next;
       panes.forEach((p) => {
         const on = p.dataset.pane === tab;
         p.classList.toggle("hidden", !on); // 必须先显示出来，否则动画在 display:none 上不会播
@@ -2081,7 +2114,7 @@ async function initModalWindow(kind: ModalKind, extra: string) {
             { opacity: 0, transform: `translateY(${next > prev ? 8 : -8}px)` },
             { opacity: 1, transform: "translateY(0)" },
           ],
-          { duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+          { duration: duration(245), easing: PAGE_SLIDE.ease },
         );
       });
       // 弹窗是 visible(false) 建出来的，首次拿 offsetTop 时布局可能还没算完 —— 隔一帧再摆一次
@@ -2362,3 +2395,4 @@ async function fillHideList(extra: string) {
 }
 
 init();
+

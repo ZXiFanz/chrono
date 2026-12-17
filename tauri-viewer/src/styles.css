@@ -204,12 +204,14 @@ body {
 }
 
 .tb-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
+  width: 22px;
+  height: 22px;
+  margin: 1px -6px 0;
 }
+.tb-dot svg { display: block; pointer-events: none; }
+.tb-dot path { transform-origin: 11px 11px; }
+.tb-dot .clock-rim { filter: drop-shadow(0 0 .85px #ffffffad); }
+:root[data-theme="light"] .tb-dot .clock-rim { filter: drop-shadow(0 0 .85px #6d77b3); }
 
 .tb-name {
   font-size: 12.5px;
@@ -650,7 +652,7 @@ button:focus-visible {
   width: 272px;
   padding: 10px;
   border-radius: var(--radius-ctrl);
-  background: var(--glass-strong);
+  background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--glass-strong);
   border: 1px solid var(--panel-edge);
   outline: 1px solid var(--panel-edge-out);
   box-shadow: var(--shadow);
@@ -704,7 +706,7 @@ button:focus-visible {
   text-align: center;
   font-size: 10px;
   font-weight: 600;
-  color: var(--faint);
+  color: var(--ink-soft);
 }
 
 .dp-grid {
@@ -737,39 +739,48 @@ button:focus-visible {
   color: var(--faint);
 }
 
-/* 有记录的日子：底下一个小点。用"有没有"而不是强度 —— 定位是「跳日期」，不是看趋势 */
-.dp-day.has::after {
-  content: "";
-  position: absolute;
-  bottom: 4px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 4px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
-.dp-day.today {
-  border-color: var(--pill-on-border);
-}
-
-.dp-day.sel {
-  background: var(--pill-on-bg);
-  border-color: var(--pill-on-border);
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.dp-foot {
+/* 固定时长分档，跨月颜色可直接比较。选中和今天用描边标记，不盖住热度。 */
+.dp-day { font-weight: 500; }
+.date-pop [data-heat] { color: #191c2b; }
+:root[data-theme="dark"] .date-pop [data-heat],
+.date-pop [data-heat="8"] { color: #fafaff; }
+.date-pop [data-heat="1"] { background: #e6ebf6; }
+.date-pop [data-heat="2"] { background: #d0dcf1; }
+.date-pop [data-heat="3"] { background: #b6c5e4; }
+.date-pop [data-heat="4"] { background: #a3add7; }
+.date-pop [data-heat="5"] { background: #a79bcc; }
+.date-pop [data-heat="6"] { background: #b78cb9; }
+.date-pop [data-heat="7"] { background: #d7818b; }
+.date-pop [data-heat="8"] { background: #8a3650; }
+:root[data-theme="dark"] .date-pop [data-heat="1"] { background: #222c40; }
+:root[data-theme="dark"] .date-pop [data-heat="2"] { background: #2c3b56; }
+:root[data-theme="dark"] .date-pop [data-heat="3"] { background: #394969; }
+:root[data-theme="dark"] .date-pop [data-heat="4"] { background: #494f79; }
+:root[data-theme="dark"] .date-pop [data-heat="5"] { background: #62557e; }
+:root[data-theme="dark"] .date-pop [data-heat="6"] { background: #79547d; }
+:root[data-theme="dark"] .date-pop [data-heat="7"] { background: #995160; }
+:root[data-theme="dark"] .date-pop [data-heat="8"] { background: #70243f; }
+.dp-day.today { text-decoration: underline; text-underline-offset: 3px; }
+.dp-day.sel { box-shadow: inset 0 0 0 1.5px currentColor; font-weight: 700; }
+.dp-day:hover, .dp-day:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 0; }
+.dp-foot, #dp-scale {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.dp-foot {
+  margin-top: 9px;
   padding-top: 8px;
+  border-top: 1px solid var(--divider);
 }
-
-.dp-foot .pill {
-  flex: 1 1 auto;
-}
+#dp-scale { gap: 3px; }
+#dp-scale i { width: 12px; height: 12px; border-radius: 4px; }
+#dp-scale i:first-child { border: 1px solid var(--divider); }
+.dp-foot:has(#dp-duration:not(:empty)) #dp-scale { display: none; }
+#dp-duration { font-variant-numeric: tabular-nums; color: var(--ink); }
+.dp-foot .pill { margin-left: auto; }
 
 #date-label {
   font-size: 15px;
@@ -2036,8 +2047,9 @@ body {
   inset: 0;
   border-radius: inherit;
   padding: 1px;
-  background: linear-gradient(
-    var(--lightangle),
+  background: radial-gradient(circle 112px at var(--rim-spot, 78px 23px), rgba(255,255,255,var(--rim)), transparent),
+  linear-gradient(
+    143deg,
     rgba(255, 255, 255, calc(var(--rim) * 1.25)) 0%,
     rgba(255, 255, 255, calc(var(--rim) * 0.22)) 34%,
     rgba(255, 255, 255, 0.03) 62%,

@@ -1,0 +1,49 @@
+:root {
+  --transparency: .5;
+  --motion-factor: 1;
+  --motion-ease: cubic-bezier(.19,.86,.26,1);
+  --motion-snap: cubic-bezier(.26,.9,.31,1.09);
+}
+:root[data-theme="dark"] {
+  --tint-a: calc(.25 + (.5 - var(--transparency)) * .46);
+  --card-a: calc(.55 + (.5 - var(--transparency)) * .48);
+}
+:root[data-theme="light"] {
+  --tint-a: calc(.45 + (.5 - var(--transparency)) * .54);
+  --card-a: calc(.34 + (.5 - var(--transparency)) * .38);
+}
+#win-bg .win-rim { padding: 2px; }
+.opacity-line{display:flex;align-items:center;justify-content:space-between;width:100%;gap:12px}
+#glass-label{font:600 13px "Fira Code",monospace;color:var(--ink)}
+#glass-level{width:100%;appearance:none;height:5px;margin:10px 0 11px;border-radius:5px;background:linear-gradient(90deg,var(--accent) var(--level),var(--divider) var(--level));cursor:pointer}
+#glass-level::-webkit-slider-thumb{appearance:none;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 0 0 1px #0002,0 1px 5px #0003;transition:scale calc(160ms * var(--motion-factor)) var(--motion-ease)}
+#glass-level:active::-webkit-slider-thumb{scale:1.15}
+.opacity-line small{font:inherit;font-size:12px;color:var(--muted)}
+:is(.pill,.icon-btn,.segmented button,.set-pills button,.rail button,.dp-nav,.dp-day,.hide-close,.dev-btn){
+ transition:scale calc(165ms * var(--motion-factor)) var(--motion-snap),color calc(140ms * var(--motion-factor)) ease,background-color calc(140ms * var(--motion-factor)) ease,border-color calc(140ms * var(--motion-factor)) ease,box-shadow calc(140ms * var(--motion-factor)) ease;
+}
+:is(.pill,.icon-btn,.segmented button,.set-pills button,.rail button,.dp-nav,.dp-day,.hide-close,.dev-btn):active:not(:disabled){
+  scale:.945;transform:none;transition-duration:calc(65ms * var(--motion-factor));
+}
+:where(button,input,select):focus-visible{outline:2px solid var(--accent-hover);outline-offset:2px}
+.segmented .indicator,.rail .rail-ind {transition:transform calc(300ms * var(--motion-factor)) var(--motion-snap),background-color calc(180ms * var(--motion-factor))}
+#app .app-search{transition:background-color calc(.16s * var(--motion-factor)),border-color calc(.16s * var(--motion-factor)),box-shadow calc(.2s * var(--motion-factor))}
+#app .app-search:focus{box-shadow:0 0 0 3px var(--accent-glow);outline:0}
+#list .row{transition:background-color calc(130ms * var(--motion-factor)) ease}
+#date-pop:not(.hidden){transform-origin:top left;animation:panel-show calc(200ms * var(--motion-factor)) var(--motion-ease)}
+#dev-panel:not([hidden]){animation:panel-show calc(245ms * var(--motion-factor)) var(--motion-ease);transform-origin:top right}
+@keyframes panel-show{from{translate:0 -5px;scale:.978;opacity:0}to{translate:none;scale:1;opacity:1}}
+:root::view-transition-new(root){animation-duration:calc(.55s * var(--motion-factor))}
+
+/* Other controls retain their original transitions, with scaled durations. */
+:root :is(body,.glass,.segmented,.footer) { transition-duration:calc(250ms * var(--motion-factor)); }
+:root :is(.tb-btn,.rec-pill,.fb-tip,#date-btn,.db-chev,.det-trend-range button) { transition-duration:calc(160ms * var(--motion-factor)); }
+:root :is(.chart .bar,.set-state .url-link,.hide-item input[type="checkbox"]) { transition-duration:calc(150ms * var(--motion-factor)); }
+:root .det-mark { transition-duration:calc(160ms * var(--motion-factor)),calc(160ms * var(--motion-factor)),calc(80ms * var(--motion-factor)),calc(160ms * var(--motion-factor)); }
+:root .row::before { transition-duration:calc(180ms * var(--motion-factor)); }
+:root .row { animation-duration:calc(200ms * var(--motion-factor)); }
+
+:root[data-speed="off"] *, :root[data-speed="off"] *::before, :root[data-speed="off"] *::after {
+  transition:none!important;
+  animation:none!important;
+}

@@ -113,16 +113,28 @@ def _snapshot_name(name, before_prune):
     return True
 
 
+def _has_sidecars(path):
+    # 快照应是独立的 DELETE 模式数据库。保留带日志的库及其恢复文件。
+    for suffix in ("-wal", "-shm", "-journal"):
+        try:
+            path.with_name(path.name + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return False
+
+
 def _rotate(current, keep, before_prune, stop):
     # 当前快照始终占一个名额，时钟回拨时也不能把刚完成的快照删掉。
     others = []
     for path in current.parent.iterdir():
-        if path != current and _snapshot_name(path.name, before_prune) and _regular_file(path.lstat()):
+        if (path != current and _snapshot_name(path.name, before_prune)
+                and _regular_file(path.lstat()) and not _has_sidecars(path)):
             others.append(path)
     for old in sorted(others, reverse=True)[keep - 1:]:
         if stop is not None and stop.is_set():
             raise InterruptedError("备份已取消")
-        if _regular_file(old.lstat()):
+        if _regular_file(old.lstat()) and not _has_sidecars(old):
             old.unlink()
             logging.info("删除旧备份 %s", old.name)
 
@@ -174,6 +186,8 @@ def _backup(db_path, dst_path, keep, stop, before_prune):
                 path.unlink()
         except OSError:
             logging.warning("无法清理过期备份临时文件 %s", path.name)
+    if _has_sidecars(dst_path):
+        raise OSError('备份目标存在 SQLite 日志，跳过本次快照')
     created = None
     if before_prune or not _valid_snapshot(dst_path, stop):
         with tempfile.NamedTemporaryFile(dir=backup_dir, prefix=".chrono-", suffix=".tmp", delete=False) as f:
@@ -190,6 +204,8 @@ def _backup(db_path, dst_path, keep, stop, before_prune):
             if not _valid_snapshot(temp_path, stop):
                 raise sqlite3.DatabaseError("新快照未通过完整性检查")
             check_stop()
+            if _has_sidecars(dst_path):
+                raise OSError('备份目标存在 SQLite 日志，跳过本次快照')
             if not before_prune:
                 temp_path.replace(dst_path)
             elif os.name == "nt":
